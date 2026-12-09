@@ -1,4 +1,9 @@
-# Infinifusion
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.svg">
+    <img src="docs/logo.svg" alt="Infinifusion" width="600">
+  </picture>
+</h1>
 
 Standalone JSON modding for SMTV Vengeance, on Steam and Switch.
 
