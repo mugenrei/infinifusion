@@ -5,14 +5,10 @@
 #include <span>
 #include <vector>
 
-namespace smtvv::tbcr
-{
+namespace infinifusion::tbcr {
 using Bytes = std::vector<std::uint8_t>;
-inline constexpr std::size_t max_payload_bytes = 64 * 1024 * 1024;
-inline constexpr std::size_t max_sections = 512;
 
-struct Section
-{
+struct Section {
     std::size_t index{};
     std::size_t offset{};
     std::size_t data_offset{};
@@ -21,27 +17,24 @@ struct Section
     std::uint32_t record_count{};
 };
 
-struct RecordPatch
-{
+struct RecordPatch {
     std::size_t table{}, record{};
     std::span<const std::uint8_t> bytes, active_mask;
 };
-struct RecordEdit
-{
+struct RecordEdit {
     std::size_t offset{};
     Bytes before, after;
 };
 
-class Document
-{
+class Document {
 public:
     [[nodiscard]] static Document parse(std::span<const std::uint8_t> payload);
     [[nodiscard]] std::uint32_t header_size() const noexcept { return header_size_; }
     [[nodiscard]] std::span<const Section> sections() const noexcept { return sections_; }
-    [[nodiscard]] std::span<const std::uint8_t> record(
-        std::size_t section_index, std::size_t record_index) const;
-    void update(std::size_t section_index, std::size_t record_index,
-        std::size_t record_offset, std::span<const std::uint8_t> bytes);
+    [[nodiscard]] std::span<const std::uint8_t> record(std::size_t section_index,
+                                                       std::size_t record_index) const;
+    void update(std::size_t section_index, std::size_t record_index, std::size_t record_offset,
+                std::span<const std::uint8_t> bytes);
 
     [[nodiscard]] std::vector<RecordEdit> prepare_updates(std::span<const RecordPatch>) const;
 
@@ -51,7 +44,7 @@ public:
 private:
     Document() = default;
     [[nodiscard]] const Section& section(std::size_t index) const;
-    [[nodiscard]] bool supports_growth() const noexcept;
+    [[nodiscard]] bool supports_growth() const;
     Bytes bytes_;
     std::vector<Section> sections_;
     std::uint32_t header_size_{};

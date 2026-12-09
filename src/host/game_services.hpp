@@ -24,13 +24,18 @@ struct InvokeOutcome {
     uint64_t object_index{}, object_serial{};
 };
 
+struct GameServiceOperations {
+    bool search{}, invoke{};
+};
+
 class GameServices {
 public:
     virtual ~GameServices() = default;
+    virtual GameServiceOperations operations() const noexcept = 0;
     virtual core::Result<std::string> search(const ObjectQuery& query,
-        std::chrono::steady_clock::time_point deadline) = 0;
+                                             std::chrono::steady_clock::time_point deadline) = 0;
     virtual InvokeOutcome invoke(const FunctionCall& call,
-        std::chrono::steady_clock::time_point deadline) = 0;
+                                 std::chrono::steady_clock::time_point deadline) = 0;
 };
 
 }

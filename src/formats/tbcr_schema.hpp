@@ -47,8 +47,7 @@ core::Result<Write> raw_bytes(std::uint32_t offset, std::span<const std::uint8_t
 core::Result<Write> encode_named(const TableSchema& schema, std::string_view property,
                                  std::span<const core::Value> values);
 
-core::Result<std::vector<std::uint8_t>> assemble_record(
-    std::uint32_t stride, std::span<const Write> writes,
-    std::span<const std::uint8_t> base = {});
+core::Result<std::vector<std::uint8_t>> assemble_record(std::uint32_t stride, std::span<const Write> writes,
+                                                        std::span<const std::uint8_t> base = {});
 
 }

@@ -8,3 +8,5 @@ Thanks to these projects for research references:
 - [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS), Narknon and contributors: Unreal reflection and layout references.
 - [010 Editor Templates](https://github.com/godofknife/010-Editor-Templates), godofknife's 010 Editor template references, essential for understanding TBCR.
 - [SMTVFix](https://github.com/Lyall/SMTVFix), Lyall: SMTVV executable signatures and layout references.
+- [Skyline](https://github.com/skyline-dev/skyline), The Skyline Project: Switch module layout reference. Its MIT notice is in src/bootstrap/switch/module.ld.
+- [libnx](https://github.com/switchbrew/libnx), switchbrew: Switch system call and result references.

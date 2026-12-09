@@ -12,8 +12,14 @@
 extern "C" {
 #endif
 
-#define IF_API_VERSION 0x0001000Bu
-#define IF_MAX_TEXT_BYTES 4096u
+#define IF_API_VERSION 0x00010011u
+#define IF_API_OLDEST_ACCEPTED 0x00010011u
+
+#define IF_API_USABLE(api)                                                                                   \
+    ((api)->size >= sizeof(IF_Api) && ((api)->version >> 16) == (IF_API_VERSION >> 16) &&                    \
+     (api)->version >= IF_API_VERSION)
+
+#define IF_API_HOST_ACCEPTS(built) ((built) >= IF_API_OLDEST_ACCEPTED && (built) <= IF_API_VERSION)
 #define IF_OK 0u
 #define IF_INVALID_ARGUMENT 1u
 #define IF_QUEUE_FULL 18u
@@ -22,26 +28,61 @@ extern "C" {
 #define IF_NOT_READY 32u
 #define IF_STATUS_SUMMARY UINT32_MAX
 enum IF_Error {
-    IF_DUPLICATE_OWNER = 2, IF_STALE_TOKEN, IF_UNKNOWN_OWNER, IF_STALE_REVISION,
-    IF_REVISION_CONFLICT, IF_TYPE_MISMATCH, IF_OUT_OF_RANGE, IF_NOT_FINITE,
-    IF_UNKNOWN_ENUM_SYMBOL, IF_PATH_NOT_FOUND, IF_AMBIGUOUS_PATH, IF_GUARD_MISMATCH,
-    IF_CAPABILITY_UNAVAILABLE, IF_EXPECTATION_FAILED, IF_LIFETIME_UNVERIFIABLE,
-    IF_LIMIT_EXCEEDED, IF_WRITE_FAILED = 19, IF_RESTORE_ERROR, IF_READ_FAILED,
-    IF_TARGET_EXPIRED_ERROR, IF_GROUP_INVALID, IF_GROUP_TOO_LARGE, IF_FAULT_ERROR,
-    IF_CANCELLED_ERROR, IF_NOT_FOUND, IF_PROVIDER_UNKNOWN, IF_EXTERNAL_CHANGE,
+    IF_DUPLICATE_OWNER = 2,
+    IF_STALE_TOKEN,
+    IF_UNKNOWN_OWNER,
+    IF_STALE_REVISION,
+    IF_REVISION_CONFLICT,
+    IF_TYPE_MISMATCH,
+    IF_OUT_OF_RANGE,
+    IF_NOT_FINITE,
+    IF_UNKNOWN_ENUM_SYMBOL,
+    IF_PATH_NOT_FOUND,
+    IF_AMBIGUOUS_PATH,
+    IF_GUARD_MISMATCH,
+    IF_CAPABILITY_UNAVAILABLE,
+    IF_EXPECTATION_FAILED,
+    IF_LIFETIME_UNVERIFIABLE,
+    IF_LIMIT_EXCEEDED,
+    IF_WRITE_FAILED = 19,
+    IF_RESTORE_ERROR,
+    IF_READ_FAILED,
+    IF_TARGET_EXPIRED_ERROR,
+    IF_GROUP_INVALID,
+    IF_GROUP_TOO_LARGE,
+    IF_FAULT_ERROR,
+    IF_CANCELLED_ERROR,
+    IF_NOT_FOUND,
+    IF_PROVIDER_UNKNOWN,
+    IF_EXTERNAL_CHANGE,
     IF_INTERNAL = 33
 };
 enum IF_IdentityTracking { IF_OBSERVED_ONLY, IF_OBJECT_SERIAL, IF_STRUCTURAL_EPOCH };
 typedef uint64_t IF_Owner;
 typedef uint64_t IF_Request;
 typedef uint64_t IF_Property;
-typedef struct IF_String { const char* data; uint32_t length; } IF_String;
+typedef struct IF_String {
+    const char* data;
+    uint32_t length;
+} IF_String;
 
 enum IF_ValueKind { IF_BOOL, IF_INT64, IF_UINT64, IF_FLOAT64, IF_STRING, IF_ENUM, IF_BYTES = 7 };
 enum IF_OperationState {
-    IF_ACCEPTED, IF_WAITING_RUNTIME, IF_WAITING_TARGET, IF_PREPARED, IF_APPLIED,
-    IF_ALREADY_EFFECTIVE, IF_SHADOWED, IF_REJECTED, IF_DRIFTED, IF_REMOVING,
-    IF_REMOVED, IF_RESTORE_FAILED, IF_TARGET_EXPIRED, IF_CANCELLED, IF_FAULTED,
+    IF_ACCEPTED,
+    IF_WAITING_RUNTIME,
+    IF_WAITING_TARGET,
+    IF_PREPARED,
+    IF_APPLIED,
+    IF_ALREADY_EFFECTIVE,
+    IF_SHADOWED,
+    IF_REJECTED,
+    IF_DRIFTED,
+    IF_REMOVING,
+    IF_REMOVED,
+    IF_RESTORE_FAILED,
+    IF_TARGET_EXPIRED,
+    IF_CANCELLED,
+    IF_FAULTED,
     IF_OUTCOME_UNKNOWN,
     IF_COMPLETED
 };
@@ -49,7 +90,9 @@ enum IF_OperationState {
 enum IF_AssignmentFlags { IF_PERSISTENT_OVERLAY = 1u, IF_NO_RESTORE = 2u };
 
 enum IF_TbcrMaterializationState {
-    IF_TBCR_WAITING = 0, IF_TBCR_APPLIED = 1, IF_TBCR_REJECTED = 2,
+    IF_TBCR_WAITING = 0,
+    IF_TBCR_APPLIED = 1,
+    IF_TBCR_REJECTED = 2,
     IF_TBCR_OUTCOME_UNKNOWN = 3
 };
 typedef struct IF_TbcrState {
@@ -60,7 +103,9 @@ typedef struct IF_TbcrState {
 } IF_TbcrState;
 
 enum IF_TableMaterializationState {
-    IF_TABLE_WAITING = 0, IF_TABLE_APPLIED = 1, IF_TABLE_REJECTED = 2,
+    IF_TABLE_WAITING = 0,
+    IF_TABLE_APPLIED = 1,
+    IF_TABLE_REJECTED = 2,
     IF_TABLE_OUTCOME_UNKNOWN = 3
 };
 typedef struct IF_TableState {
@@ -70,7 +115,10 @@ typedef struct IF_TableState {
     char message[192];
 } IF_TableState;
 
-typedef struct IF_Bytes { const uint8_t* data; uint32_t length; } IF_Bytes;
+typedef struct IF_Bytes {
+    const uint8_t* data;
+    uint32_t length;
+} IF_Bytes;
 
 typedef struct IF_Value {
     uint32_t size;
@@ -118,13 +166,14 @@ typedef struct IF_Assignment {
     IF_Value expect;
 } IF_Assignment;
 
+enum IF_TbcrWriteFlags { IF_TBCR_WRITE_EXPECT = 1u, IF_TBCR_WRITE_UNIQUE = 2u };
 typedef struct IF_TbcrWrite {
     uint32_t size;
     uint32_t offset;
     IF_String property;
     IF_String type;
     uint32_t value_count;
-    uint32_t reserved;
+    uint32_t flags;
     const IF_Value* values;
 } IF_TbcrWrite;
 typedef struct IF_TbcrAppend {
@@ -151,15 +200,15 @@ typedef struct IF_TbcrUpdate {
 typedef struct IF_TbcrCompiled {
     uint32_t size;
     uint32_t reserved;
-    char provider[64];
-    char asset[512];
-    char row[512];
-    char property[64];
+    IF_String provider;
+    IF_String asset;
+    IF_String row;
+    IF_String property;
     IF_Value value;
     char message[192];
     uint32_t byte_offset;
     uint32_t byte_count;
-    uint8_t bytes[4096];
+    uint64_t payload_size;
 } IF_TbcrCompiled;
 typedef struct IF_OwnerInfo {
     uint32_t size;
@@ -205,6 +254,9 @@ typedef struct IF_Status {
     uint64_t object_serial;
     uint32_t baseline_restore_skipped;
     uint32_t drift_detected;
+
+    uint32_t catalog_member;
+    uint32_t catalog_assignment;
     char message[192];
     char canonical_path[256];
 } IF_Status;
@@ -218,11 +270,14 @@ typedef struct IF_ReadResult {
     uint64_t object_serial;
     uint32_t identity_tracking;
     uint32_t restorable;
-    char text[IF_MAX_TEXT_BYTES + 1];
     char canonical_path[256];
-    uint32_t byte_count;
-    uint8_t bytes[4096];
+    uint64_t payload_size;
 } IF_ReadResult;
+
+typedef struct IF_CopyBuffer {
+    void* data;
+    uint64_t capacity;
+} IF_CopyBuffer;
 
 typedef struct IF_PropertySpec {
     uint32_t size;
@@ -270,57 +325,99 @@ typedef struct IF_Metrics {
     uint64_t property_bindings;
 } IF_Metrics;
 
+typedef struct IF_BackendInfo {
+    uint32_t size, certification;
+    char platform[16], main_image[80], sdk_image[80];
+    uint64_t timestamp, image_size, object_registry_rva, name_operation_rva;
+} IF_BackendInfo;
+
+enum IF_CaptureFlags { IF_CAPTURE_EXPECT_IDENTITY = 1u };
+typedef struct IF_CaptureQuery {
+    uint32_t size;
+    uint32_t raw_fallback;
+    uint32_t flags;
+    IF_String object_path;
+    uint64_t expected_object_index, expected_object_serial;
+    uint32_t start_index, item_limit, max_array_elements, max_depth;
+} IF_CaptureQuery;
+
+enum IF_EventKind {
+    IF_EVENT_TABLE_PUBLICATION =
+        1u,
+    IF_EVENT_TBCR_PUBLICATION = 2u
+};
+typedef struct IF_Event {
+    uint32_t size, kind;
+    uint64_t sequence;
+    uint32_t state, error;
+    uint64_t application;
+    char message[192];
+    uint64_t payload_size;
+} IF_Event;
+
 typedef struct IF_Api {
     uint32_t size;
     uint32_t version;
-    uint32_t (IF_CALL *register_owner)(const IF_OwnerInfo*, IF_Owner*);
-    uint32_t (IF_CALL *submit)(IF_Owner, const IF_PatchSet*, IF_Request*);
-    uint32_t (IF_CALL *read)(IF_Owner, const IF_Target*, IF_String, IF_Request*);
-    uint32_t (IF_CALL *remove_set)(IF_Owner, IF_String, IF_Request*);
-    uint32_t (IF_CALL *disable_owner)(IF_Owner, IF_Request*);
-    uint32_t (IF_CALL *status)(IF_Owner, IF_Request, uint32_t, IF_Status*);
-    uint32_t (IF_CALL *copy_read)(IF_Owner, IF_Request, IF_ReadResult*);
-    uint32_t (IF_CALL *release)(IF_Owner, IF_Request);
-    uint32_t (IF_CALL *cancel)(IF_Owner, IF_Request);
-    uint32_t (IF_CALL *capabilities)(IF_Capability*, uint32_t, uint32_t*);
-    void (IF_CALL *log)(uint32_t, IF_String);
-    uint32_t (IF_CALL *resume)(IF_Owner, IF_String, uint64_t revision,
-                              uint32_t operation_index, const IF_Value*, IF_Request*);
-    uint32_t (IF_CALL *metrics)(IF_Metrics*);
-    uint32_t (IF_CALL *property_open)(IF_Owner, const IF_PropertySpec*, IF_Property*);
-    uint32_t (IF_CALL *property_get)(IF_Owner, IF_Property, IF_PropertyState*);
-    uint32_t (IF_CALL *property_refresh)(IF_Owner, IF_Property);
+    uint32_t(IF_CALL* register_owner)(const IF_OwnerInfo*, IF_Owner*);
+    uint32_t(IF_CALL* submit)(IF_Owner, const IF_PatchSet*, IF_Request*);
+    uint32_t(IF_CALL* read)(IF_Owner, const IF_Target*, IF_String, IF_Request*);
+    uint32_t(IF_CALL* remove_set)(IF_Owner, IF_String, IF_Request*);
+    uint32_t(IF_CALL* disable_owner)(IF_Owner, IF_Request*);
+    uint32_t(IF_CALL* status)(IF_Owner, IF_Request, uint32_t, IF_Status*);
+    uint32_t(IF_CALL* copy_read)(IF_Owner, IF_Request, IF_ReadResult*, const IF_CopyBuffer*);
+    uint32_t(IF_CALL* release)(IF_Owner, IF_Request);
+    uint32_t(IF_CALL* cancel)(IF_Owner, IF_Request);
+    uint32_t(IF_CALL* capabilities)(IF_Capability*, uint32_t, uint32_t*);
 
-    uint32_t (IF_CALL *property_set)(IF_Owner, IF_Property, const IF_Value*, uint32_t flags, uint64_t revision);
+    void(IF_CALL* log)(IF_Owner, uint32_t, IF_String);
+    uint32_t(IF_CALL* resume)(IF_Owner, IF_String, uint64_t revision, uint32_t operation_index,
+                              const IF_Value*, IF_Request*);
+    uint32_t(IF_CALL* metrics)(IF_Metrics*);
+    uint32_t(IF_CALL* property_open)(IF_Owner, const IF_PropertySpec*, IF_Property*);
 
-    uint32_t (IF_CALL *property_reset)(IF_Owner, IF_Property, uint32_t flags, uint64_t revision);
-    uint32_t (IF_CALL *property_remove)(IF_Owner, IF_Property);
+    uint32_t(IF_CALL* property_get)(IF_Owner, IF_Property, IF_PropertyState*, const IF_CopyBuffer* initial,
+                                    const IF_CopyBuffer* current);
+    uint32_t(IF_CALL* property_refresh)(IF_Owner, IF_Property);
 
-    uint32_t (IF_CALL *property_close)(IF_Owner, IF_Property);
-    uint32_t (IF_CALL *property_resume)(IF_Owner, IF_Property, const IF_Value* observed);
+    uint32_t(IF_CALL* property_set)(IF_Owner, IF_Property, const IF_Value*, uint32_t flags,
+                                    uint64_t revision);
 
-    uint32_t (IF_CALL *catalog_publish)(IF_Owner, const IF_Catalog*, IF_Request*);
+    uint32_t(IF_CALL* property_reset)(IF_Owner, IF_Property, uint32_t flags, uint64_t revision);
+    uint32_t(IF_CALL* property_remove)(IF_Owner, IF_Property);
 
-    uint32_t (IF_CALL *tbcr_state)(IF_String asset, IF_TbcrState*);
+    uint32_t(IF_CALL* property_close)(IF_Owner, IF_Property);
+    uint32_t(IF_CALL* property_resume)(IF_Owner, IF_Property, const IF_Value* observed);
 
-    uint32_t (IF_CALL *tbcr_compile_append)(const IF_TbcrAppend*, IF_TbcrCompiled*);
-    uint32_t (IF_CALL *tbcr_compile_update)(const IF_TbcrUpdate*, IF_TbcrCompiled*);
-    uint32_t (IF_CALL *table_state)(IF_String asset, IF_TableState*);
+    uint32_t(IF_CALL* catalog_publish)(IF_Owner, const IF_Catalog*, IF_Request*);
 
-    uint32_t (IF_CALL *object_search)(IF_Owner, const IF_ObjectQuery*, IF_Request*);
-    uint32_t (IF_CALL *invoke)(IF_Owner, const IF_InvokeSpec*, IF_Request*);
+    uint32_t(IF_CALL* tbcr_state)(IF_String asset, IF_TbcrState*);
+
+    uint32_t(IF_CALL* tbcr_compile_append)(const IF_TbcrAppend*, IF_TbcrCompiled*, const IF_CopyBuffer*);
+    uint32_t(IF_CALL* tbcr_compile_update)(const IF_TbcrUpdate*, IF_TbcrCompiled*, const IF_CopyBuffer*);
+    uint32_t(IF_CALL* table_state)(IF_String asset, IF_TableState*);
+
+    uint32_t(IF_CALL* object_search)(IF_Owner, const IF_ObjectQuery*, IF_Request*);
+    uint32_t(IF_CALL* invoke)(IF_Owner, const IF_InvokeSpec*, IF_Request*);
+
+    uint32_t(IF_CALL* capture)(IF_Owner, const IF_CaptureQuery*, IF_Request*);
+    uint32_t(IF_CALL* backend_info)(IF_BackendInfo*);
+    uint32_t(IF_CALL* copy_capture)(IF_Owner, IF_Request, uint64_t offset, char* buffer, uint32_t capacity,
+                                    uint32_t* copied, uint64_t* total);
+
+    uint32_t(IF_CALL* event_subscribe)(IF_Owner, uint32_t kinds);
+
+    uint32_t(IF_CALL* event_read)(IF_Owner, IF_Event*, const IF_CopyBuffer* asset);
 } IF_Api;
 
 typedef struct IF_Plugin {
     uint32_t size;
     uint32_t required_api_version;
     IF_OwnerInfo owner;
-    uint32_t (IF_CALL *initialize)(const IF_Api*, IF_Owner);
-    void (IF_CALL *poll)(const IF_Api*, IF_Owner);
+    uint32_t(IF_CALL* initialize)(const IF_Api*, IF_Owner);
+    void(IF_CALL* poll)(const IF_Api*, IF_Owner);
 } IF_Plugin;
-typedef uint32_t (IF_CALL *IF_PluginEntry)(const IF_Api*, IF_Plugin*);
-uint32_t IF_CALL Infinifusion_QueryApi(uint32_t requested_version,
-                                     uint32_t output_size, IF_Api* output);
+typedef uint32_t(IF_CALL* IF_PluginEntry)(const IF_Api*, IF_Plugin*);
+uint32_t IF_CALL Infinifusion_QueryApi(uint32_t requested_version, uint32_t output_size, IF_Api* output);
 
 #ifdef __cplusplus
 }

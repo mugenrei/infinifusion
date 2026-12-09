@@ -7,12 +7,7 @@ namespace infinifusion::core {
 class TablePatchProvider final : public Provider {
 public:
     explicit TablePatchProvider(std::string provider_id = "unreal.table_definition");
-    static constexpr std::size_t max_payload_bytes = 4096;
-    static constexpr std::size_t max_guard_bytes = 2048;
-    static constexpr std::size_t value_offset = 9 + max_guard_bytes;
-    static constexpr std::size_t storage_bytes = value_offset + max_payload_bytes;
-
-    static constexpr std::size_t max_slots = 1024;
+    static constexpr std::size_t payload_header_bytes = 9;
     struct Definition {
         std::string asset, row, struct_guard;
         std::string operation = "update";
@@ -30,6 +25,7 @@ public:
     Result<std::vector<std::uint8_t>> read(const Region&) override;
     Error write(const Region&, std::span<const std::uint8_t>) override;
     std::vector<Definition> definitions() const;
+
 private:
     const std::string id_;
     struct Slot {

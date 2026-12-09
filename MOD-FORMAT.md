@@ -1,165 +1,418 @@
 # JSON mod format
 
-## Manifest
+A JSON mod is a folder with one `mod.json` manifest and one or more patch files.
+It needs no code. This page is the reference for the file format in
+Infinifusion 1.0.
 
-Every mod starts with a manifest that tells Infinifusion which mod it is and which JSON patches to load, for example:
+Mods are read at start-up and again when their files change (see the package
+README). If two mods change the same value, the one with the higher `priority`
+wins and the log says so.
+
+## Folder layout
+
+Put each mod in its own folder directly inside the JSON mods folder:
+
+```text
+~mods/Infinifusion/          (Windows default: Project/Content/Paks/~mods/Infinifusion)
+  my-camera-mod/             (Switch: sd:/infinifusion/mods)
+    mod.json
+    camera.json
+```
+
+Only folders that directly contain a `mod.json` are loaded. Patch files must
+stay inside their mod folder.
+
+## Manifest: mod.json
+
+Example:
 
 ```json
 {
   "schema_version": 1,
-  "id": "example.parameters",
-  "name": "Example parameters",
-  "version": "1.0",
+  "id": "example.wide-field-camera",
+  "name": "Example - Wide Field Camera",
   "enabled": true,
-  "priority": 0,
-  "patches": ["table.json", "message.json"]
+  "priority": 100,
+  "patches": ["camera-length.json"]
 }
 ```
 
-You need `schema_version`, an `id` that isn't empty and `patches`, everything else can be left out since `enabled` defaults to `true`, `priority` to `0` and `name` to the mod ID, just make sure your IDs are unique because Infinifusion won't admit two enabled mods with the same ID.
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `schema_version` | yes | Must be the integer `1`. |
+| `id` | yes | Unique mod ID. Case does not matter. Two enabled mods with the same ID are an error. |
+| `name` | no | Display name for logs. Defaults to the ID. |
+| `enabled` | no | `true` or `false`. Defaults to `true`. A disabled mod is skipped. |
+| `priority` | no | Whole number (32-bit). Defaults to `0`. Higher priority wins conflicts. |
+| `patches` | yes | List of patch file paths, relative to the mod folder. |
 
-Each mod goes in its own folder and the patch paths have to stay inside that folder, disabling the mod or removing its manifest also removes it from the catalog.
+Other fields, such as `version`, are allowed and ignored.
 
-## UDataTable rows
+## Patch files
 
-You can change existing rows, add new ones, clone one that's already there or remove rows from a `UDataTable`, here's an example with each of those operations:
+Every patch file starts with `schema_version: 1` and an `asset_type`:
+
+| `asset_type` | Changes | Main fields |
+| --- | --- | --- |
+| `data_table` | Rows of a game data table | `table`, `rows` |
+| `script_message` | Game text (names, help, dialogue) | `asset`, `definitions` |
+| `blueprint_properties` | Properties of a Blueprint, its defaults or one of its components | `object`, `edits` |
+| `object` | Same as `blueprint_properties` | `object`, `edits` |
+| `tbcr` | Records of the game's binary tables (demons, skills, fusion, demon graphics) | `asset`, `edits` |
+
+Asset paths are full Unreal object paths such as
+`/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl.PlayerCameraInitParamTbl`.
+Tools such as FModel show them. Always name the original asset, never a localized
+copy under `/Game/L10N/<language>/`: the game loads the copy for its language by
+itself (see [Languages](#languages)). A patch target or a reference value under
+`/Game/L10N/` leaves the mod out. Field names must be the real names the game
+uses, including the long generated suffixes on Blueprint struct fields, for
+example `Camera_FOV_12_706467AF40ACBCF117A47CBACC9E162F`.
+
+## Data tables
+
+Example:
 
 ```json
 {
   "schema_version": 1,
   "asset_type": "data_table",
-  "table": "/Game/MyMod/Parameters.Parameters",
-  "row_struct": "/Script/MyModule.MyRow",
+  "table": "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl.PlayerCameraInitParamTbl",
+  "row_struct": "/Game/Blueprints/Character/Base/PlayerCameraInitParam.PlayerCameraInitParam",
   "rows": [
-    {"row": "Existing", "op": "update", "fields": {"Cost": 20}},
-    {"row": "New", "op": "upsert", "fields": {
-      "Position": {"X": 1, "Y": 2, "Z": 3},
-      "Model": {"$type": "soft_object", "value": "/Game/MyMod/Model.Model"}
-    }},
-    {"row": "Copy", "op": "clone", "from": "Existing", "fields": {"Cost": 5}},
-    {"row": "Obsolete", "op": "remove"}
+    {
+      "row": "NewRow",
+      "fields": { "Camera_FOV_12_706467AF40ACBCF117A47CBACC9E162F": 100 }
+    }
   ]
 }
 ```
 
-You can use FModel or UAssetGUI to find most of the asset paths, row names and properties you'll need.
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `table` | yes | Full path of the data table. |
+| `row_struct` | no | Full path of the row struct. If set, the patch is rejected when the table uses a different struct. |
+| `rows` | yes | List of row changes. |
+| `restore_policy` | no | Only `"required"` is accepted (the default). |
 
-`asset_type`, the full `table` path and `rows` are required, while `row_struct` is optional and works as a check to make sure you're patching a table with the exact reflected struct you expect, each entry then selects the row by its FName and uses `update` if you don't specify an `op`.
+Each row change:
 
-For the operations, `update` changes a row that already exists and is loaded, `upsert` will update it if it exists or create a new engine-initialized row if it doesn't, `clone` copies the loaded row specified in `from` before applying your changes, and `remove` removes the row, even if it was already absent. Keep in mind that `clone` uses the source row and won't copy a projected row from another mod.
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `row` | yes | Row name, or `{"$id": "<label>"}` (see [New entries](#new-entries-id)). |
+| `from` | no | An existing row to copy first. |
+| `fields` | no | New values, keyed by top-level field name. |
+| `op` | no | Only `"remove"`: delete the row. It succeeds if the row is already gone. Takes no `fields` or `from`. Leave `op` out to set the row. |
 
-For `fields`, use the actual reflected property names, including Blueprint-generated suffixes when they're present, and if you're editing something nested like a struct or collection, put the whole value inside its root field instead of trying to use dotted property names.
+A row without `op` is set: the row is updated if the table has it and added if
+it does not. When the game loads the table the log lists the rows that were
+added (`added rows: ...`), so a misspelt row name shows up there. With `from`,
+the row starts as a copy of that row as the game loaded it (not as another mod
+changed it), then `fields` apply.
 
-Ownership works per row operation and per **entire root field**, not individual members inside a struct, so two mods changing different parts of the same root property are still touching the same owned field. Infinifusion checks number widths, reflected members, static array lengths and hard references before publishing anything, while Unreal handles allocating, copying and cleaning up managed values.
+Remove a row like this:
 
-You can use numbers, booleans, strings, structs and arrays directly, or use a `$type` wrapper when you need something more specific, with support for `name`, `string`, `enum`, `text`, `localized_text`, `object`, `class`, `soft_object`, `soft_class`, `struct`, `array`, `set` and `map`, maps use key/value pairs and `null` references mean `None`.
+```json
+{ "row": "OldRow", "op": "remove" }
+```
 
-The DataTable services documentation has the exact syntax for managed values, along with the checks and publication limits.
+A row that was created with `$id` cannot be removed.
 
-## ScriptMessage definitions
+Field keys are top-level field names only. A key may not contain `.`, `[` or
+`]`. To change part of a struct, give the whole struct value:
 
-ScriptMessage patches work for things like character names and other text entries, using the asset path and the original message label to find what you want to change:
+```json
+"fields": { "CAM_Talk_2_7F63F6B94ADF92264876418CFE5FB4C8": { "X": 250, "Y": 0, "Z": 0 } }
+```
+
+## Script messages (game text)
+
+Example:
 
 ```json
 {
   "schema_version": 1,
   "asset_type": "script_message",
   "asset": "/Game/Blueprints/Gamedata/BinTable/Common/CharacterName.CharacterName",
-  "definitions": [{
-    "label": "CHR_NAME_225_NEKOSHOGUN",
-    "op": "update",
-    "fields": {"MessageTextPages": ["Mugen"]}
-  }]
+  "definitions": [
+    {
+      "label": "CHR_NAME_225_NEKOSHOGUN",
+      "fields": { "MessageTextPages": [ { "$type": "text", "value": "Mugen" } ] }
+    }
+  ]
 }
 ```
 
-Use the full asset path and the source `label`, which stays as the selector even if you change `MessageLabel` in the fields, so you're still targeting the original entry rather than looking it up by the new label.
+`definitions` works like `rows` in a data table, with `label` in place of
+`row`. The same `from`, `fields`, `op` and `restore_policy` rules
+apply, and the log lists added labels. `MessageTextPages` is replaced as a whole
+array; text may be longer than the original.
 
-The operations are similar to DataTables, `update` needs an existing entry, `upsert` updates one or initializes it if it's missing, `clone` copies the source label specified in `from`, and `remove` removes the entry. The changes go through the reflected `Messages` array, with the same ownership rules for operations and fields.
+Adding a new label puts it into the message asset. That alone does not make
+the game show it; something in the game still has to look the label up.
+`MessageTextPages` takes one `text` value per page.
 
-If you change `MessageTextPages`, you're replacing the **entire array**, not just one page, and the engine handles the FText values including longer strings. Final message labels also have to be unique FNames, otherwise publication gets rejected.
+## Languages
 
-Adding a new entry to the message array doesn't necessarily mean the game will register or use it in a dialogue flow, those are separate steps, and the message services documentation covers the limits and which behaviors have actually been verified.
+The game picks the language on its own. Running in English, it loads
+`/Game/L10N/en/<path>` wherever the game asks for `/Game/<path>`. So a mod
+names the original asset, and a mod that ships `.pak` files puts the original
+and its localized copies in the pak, for example
+`Blueprints/Gamedata/BinTable/Devil/DevilMsg_Zanni` plus
+`L10N/en/Blueprints/Gamedata/BinTable/Devil/DevilMsg_Zanni`. At start-up
+Infinifusion makes the game look in the `L10N/<language>` folders for every
+asset a JSON mod names. A package the game had already loaded before that keeps
+the copy it loaded.
 
-Also, localized assets such as `/Game/L10N/en/...` and their regular counterparts are separate sources, so patch whichever one the game actually loads, it won't automatically apply the same changes to every language.
+Text a mod writes itself can differ by language. A `text` value takes one string
+for every language, or a map from the game's language code to a string:
 
-## Object and Blueprint properties
+```json
+{ "label": "NotUsed_CHR_NAME_1000",
+  "fields": { "MessageTextPages": [
+    { "$type": "text", "value": { "ja": "モリガン", "default": "Morrigan" } } ] } }
+```
 
-This lets you change reflected properties on objects, including Blueprint-related ones, for example:
+When the asset loads, Infinifusion asks the game for its current language
+(`en`, `ja`, `ko`, `zh-Hans`, ...) and writes that language's string. A longer
+code falls back to a shorter one: `zh-Hans-CN`, then `zh-Hans`, then `zh`.
+Without a match it writes `default`; without `default` it leaves the game's
+text as it is and logs it once. Languages work in `data_table` and
+`script_message` fields, not in `blueprint_properties` edits.
+
+## Blueprint properties
+
+This changes one property of a Blueprint's component template. `object` is the
+Blueprint class and `selector` names the component:
 
 ```json
 {
   "schema_version": 1,
-  "asset_type": "object",
-  "object": "/Game/Blueprints/Character/Devil/Dev225/Dev225.Dev225_C.CharaParam_GEN_VARIABLE",
+  "asset_type": "blueprint_properties",
+  "object": "/Game/Blueprints/Character/Devil/Dev225/Dev225.Dev225_C",
+  "selector": "component:CharaParam",
   "class": "/Script/Project.CharaParamComponent",
-  "restore_policy": "none",
-  "edits": [{"property": "m_NkmScale", "value": 1.75}]
+  "restore_policy": "required",
+  "edits": [
+    { "property": "m_NkmScale", "value": 1.75 },
+    { "property": "m_AttackHitStampType",
+      "value": "E_SKILL_HIT_STAMP_TYPE::E_SKILL_HIT_STAMP_TYPE_SLASH" }
+  ]
 }
 ```
 
-You can use `blueprint_properties` instead of `object` for `asset_type` since they're aliases, and `class` is optional if you want Infinifusion to check that the selected target has the exact reflected class you're expecting.
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `object` | yes | Full path of the object, or of a Blueprint class when `selector` is `defaults` or `component:<name>`. |
+| `selector` | no | `object` (default) selects the object itself. `defaults` selects the class default object. `component:<name>` selects that component's template in a Blueprint class. |
+| `class` | no | Full class path. The edit is rejected if the selected object has a different class. Recommended. |
+| `restore_policy` | no | `required` (default): when the mod is removed, put the old value back. `none`: leave the current value in place. |
+| `drift_policy` | no | What to do if the game itself changes the value later. `preserve_external_change` (default): leave the game's change alone and report it. `persistent_overlay`: keep checking and writing the mod's value back. This costs more runtime. |
+| `edits` | yes | List of `{ "property": ..., "value": ... }`. |
 
-Property paths can go through structs using dots or through **existing** array elements with `[n]`, scalar properties support booleans, width-checked signed and unsigned integers, finite floats and enums by value or unique label. Generated property prefixes can be resolved when there's only one match, but I'd use the exact captured name whenever possible.
+`property` is a path. Use `.` to go into a struct and `[n]` to pick an existing
+array element, for example `SomeStruct.Member` or `SomeArray[2]`. Editing a nested path takes
+ownership of the whole top-level property.
 
-Strings, FText, references, structs and complete containers use the same reflected-property handling, so the `$type` wrappers from the DataTable section work here too.
+Changing a class default or component template affects objects the game
+creates afterwards. Objects that already exist keep their values.
 
-Normally the `object` path selects the target object, but you can also use `selector: "defaults"` for an existing class default object or `selector: "component:CharaParam"` for an effective component template, the `class` check applies to whichever one gets selected and none of these options will create a missing Blueprint class or default object.
+## TBCR records (binary game tables)
 
-For managed or nested edits you're always changing the whole root property, so group the members of the same struct in one value instead of trying to edit them independently, and you can use `expect` when you want to check the original value before applying your change.
-
-`restore_policy` defaults to `required`, or you can set it to `none` if you don't want that edit restored, although restoration still depends on verified object identity, lifetime and the last value Infinifusion published.
-
-For `drift_policy`, the default is `preserve_external_change`, which revisits the configuration when the patch intent or target changes, while `persistent_overlay` keeps checking and enforcing the patch continuously at a higher runtime cost.
-
-One thing to keep in mind is that changing a Blueprint template won't rewrite every object that was already created or every cached construction path, new instances will only get those values through the lifecycle paths that the game supports.
-
-## TBCR records
-
-TBCR is used for the records inside supported `MMIAsset` sources, these aren't UDataTable rows and the patch works on the underlying record data instead:
+Some SMTVV data is not in data tables but in binary tables: demons, skills,
+fusion recipes and demon graphics. A record is found by its table and its
+position (the first record is 0). Infinifusion knows the fields of the tables
+below by name. This changes the power and MP cost of skill ID 1:
 
 ```json
 {
   "schema_version": 1,
   "asset_type": "tbcr",
-  "asset": "/Game/Blueprints/Gamedata/BinTable/Skill/SkillData.SkillData",
+  "asset": "skill_data",
   "edits": [{
-    "id": "skill-mp",
-    "op": "update",
-    "table": 0,
-    "record_size": 196,
-    "entry": {"index": 30},
-    "writes": [{"offset": 40, "type": "i16", "value": 20}]
+    "id": "skill-1",
+    "table": "skills",
+    "entry": { "index": 0 },
+    "writes": [
+      { "property": "power", "value": 150 },
+      { "property": "mp_cost", "value": 4 }
+    ]
   }]
 }
 ```
 
-You select the exact asset, table and record, then make your writes using offsets relative to that record rather than process memory addresses, you can also use supported aliases or named properties and both methods go through the same validation, ownership and publication handling. You don't have to rebuild the container framing yourself, and process addresses aren't accepted here.
+An edit without `entry` adds a new record at the end. It must write every field
+of the record. This adds a special fusion recipe:
 
-`update` uses a stable edit `id` and an entry index from the base snapshot starting at `0`, while `append` uses its own stable `id` without an entry selector and has to initialize the entire new record. For raw writes you specify `offset`, `type` and `record_size`, while named writes use a property and its value.
+```json
+{ "id": "my-recipe", "table": "special_fusion", "writes": [
+    { "property": "sort_id", "value": {"$id": "recipe"} },
+    { "property": "ingredients", "value": [59, 45] },
+    { "property": "result_id", "value": 1003 } ] }
+```
 
-Appended entries are identified by the owning mod and edit ID, not their `SortID` or contents, so if two mods independently append the same record they'll still be separate entries, with the original records coming before any appended ones.
+Any table and any byte can also be written raw, by byte offset. The same skill
+change as above:
 
-The TBCR services documentation covers supported types, aliases, structural checks, preserved framing, engine allocation and which game consumers have been tested.
+```json
+{ "id": "skill-1", "table": 0, "record_size": 196, "entry": { "index": 0 },
+  "writes": [ { "offset": 72, "type": "i32", "value": 150 },
+              { "offset": 40, "type": "u8", "value": 4 } ] }
+```
 
-## Conflicts, reloads and what actually updates
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `asset` | yes | Full path of the asset, or an alias: `nkm_base`, `skill_data`, `devil_ui_graphics`, `unite`. |
+| `restore_policy` | no | Only `"required"` is accepted (the default). |
+| `edits` | yes | List of record edits. |
 
-Infinifusion parses the JSON on a worker and publishes a copied generation of the full mod catalog, but there are still different things happening along the way, from accepting a mod into the catalog to resolving who owns each change, publishing it to the source and finally having the game actually use it, so **a patch being accepted doesn't automatically mean you'll see the result in-game**.
+Each edit:
 
-Priority and mod order are used when resolving conflicts, matching values from different mods can coexist, while different values targeting the same thing will produce diagnostics showing the conflict and which mod won. For DataTables and messages the ownership is for the whole root field rather than individual nested values, TBCR updates use typed write ranges and appends have their own identities.
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | A name for this edit, unique within the mod. |
+| `table` | yes | Table alias (see below) or table number starting at 0. |
+| `record_size` | for raw writes | Record size in bytes. |
+| `entry` | no | `{ "index": n }`: change the record at that position in the original table. `n` may be `{"$id": "<label>"}`. Without `entry` the edit adds a record. |
+| `writes` | yes | Non-empty list of writes. |
 
-For tables, messages and TBCR, `restore_policy` can be omitted or set to `required`, withdrawing a patch removes its logical definitions but doesn't automatically undo data that's already been materialized into an object or cached by gameplay. Certified `ConditionalPostLoad` paths apply the current definitions through their corresponding type handler, and the fresh Unite parser also uses the TBCR publisher for its verified cached-source recomposition, although that's specific to that consumer path.
+Edits take no `op`. A write is either named or raw:
 
-### Reloading
+- Named: `{ "property": "<field>", "value": ... }`. Array fields such as
+  `skills` take a list; slots left out at the end are 0. Text fields such as
+  `portrait` take a string of plain ASCII. Field names may contain dots, for
+  example `stats.strength`.
+- Raw: `{ "offset": <byte offset>, "type": "<type>", "value": ... }`, with
+  `type` one of `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32` or `bytes`.
+  Needs `record_size`.
 
-Press **F6** to publish the latest JSON changes, even when `HotReload=false`, and automatic save detection uses `PollIntervalMs` with repeated stable reads so it doesn't try to load a file in the middle of being saved.
+Two writes in one edit may not overlap. The values must fit the field.
 
-If a patch has invalid JSON, paths, schema or fails catalog admission, Infinifusion keeps the last catalog that loaded successfully rather than replacing it with broken data, and newly loaded sources will consume the current definitions. Anything the game only loads at startup will still need a restart, since F6 doesn't rebuild menus, tables or widgets that are already in memory, and a successful publication doesn't guarantee that the game refreshed what you're looking at.
+Known tables and fields:
 
-### Limits
+| `asset` | `table` | Fields |
+| --- | --- | --- |
+| `nkm_base` | `base` (one record per demon ID, 464 bytes) | `id`, `name_id`, `race`, `alignment_light_dark`, `alignment_law_chaos`, `level`, `is_recruitable`, `description_demon_id`, `hp`, `mp`, `hp_growth`, `mp_growth`, `stats.strength` / `vitality` / `magic` / `agility` / `luck` and `stats.<name>_growth`, `gift_event`, `gift_type`, `talk_type`, `replacement_talk_type`, `skills` (8), `auto_skills` (4), `learned_skills.1.level` / `.skill` to `.8`, `learned_auto_skills.1.level` / `.skill` to `.4`, `unique_skill`, `affinities.<name>`, `skill_potential.<name>`, `location_label.old_route_1` / `old_route_2` / `new_route_1` / `new_route_2` |
+| `nkm_base` | `enemy` (368 bytes) | `id`, `level`, `hp`, `mp`, `stats.*`, `exp`, `macca`, `item_drops.1.item_id` / `.chance` to `.3`, `skills`, `auto_skills`, `unique_skill`, `affinities.<name>`, `skill_potential.<name>` |
+| `skill_data` | `skills` (skill IDs 1-400) and `skills_801` (IDs 801-950); 196 bytes | `action`, `id`, `mp_cost`, `skill_type`, `icon`, `target`, `min_hits`, `max_hits`, `critical_rate`, `power`, `accuracy`, `ailments.<name>`, `ailment_chance`, `recovery_value`, `recovery_rate`, `hp_drain_rate`, `mp_drain_rate` |
+| `devil_ui_graphics` | `devils` (44 bytes) | `face_id`, `portrait`, `sort_id`, `name_sort_id` |
+| `unite` | `special_fusion` (12 bytes) | `sort_id`, `ingredients` (4), `result_id` |
 
-You can check `infinifusion.log` to see what happened during loading and publication, including source/request/outcome diagnostics, TABLE/TBCR copied publication results and `API-PERF` information.
+`<name>` in `affinities` and `skill_potential` is the element or ailment:
+`physical`, `fire`, `ice`, `electric`, `force`, `light`, `dark`, `almighty`
+and, for `affinities`, the ailments `poison`, `vertigo`, `confusion`, `charm`,
+`sleep`, `mute`, `stray`, `burn`, `freeze`, `shock`, `laceration`, `stone`,
+`mirage`, `mud`, `darkness`. `skill_potential` also has `ailment`, `support`
+and `recovery` and no ailment names. `ailments.<name>` in skills is `death`,
+`poison`, `stun`, `confusion`, `charm`, `sleep`, `mute`, `stray`, `stone`,
+`mirage`, `burn`, `freeze`, `shock`, `laceration`, `mud`, `darkness`.
 
-## Troubleshooting
+Skill fields hold skill IDs in `skills`, `auto_skills`, `learned_*.skill` and
+`unique_skill`. `name_id` is a `CharacterName` label number. Demon IDs are the
+record numbers of `nkm_base` `base`.
 
-If a mod isn't working, set `[Logging] DebugMode=true`, restart the game and try reproducing the issue, it'll include more source-publication details and API timing summaries in `infinifusion.log`, while normal logging already includes startup information, JSON admission results, warnings and errors.
+## New entries: `$id`
+
+Some game data is numbered: talk types, special-fusion order, demon IDs. Two
+mods that each pick "the next free number" collide. Instead, write
+`{"$id": "<label>"}` where the number goes. The label is a name you choose; it
+belongs to your mod, so two mods may both use `"talk"`. Where the entry is
+defined (a `DevilMsgTable` row name, say), the label creates a new entry and the
+framework picks its number; everywhere else in the same mod it stands for that
+number. This gives a demon its own conversation row and points the demon's
+`talk_type` at it:
+
+```json
+{ "schema_version": 1, "asset_type": "data_table",
+  "table": "/Game/Blueprints/Event/Common/DevilMsgTable.DevilMsgTable",
+  "rows": [ { "row": {"$id": "talk"},
+              "fields": { "MsgAsset_2_BE129CF040410E30C604E1A9FAB1549C":
+                          { "$type": "soft_object", "value": "/Game/Blueprints/Gamedata/BinTable/Devil/DevilMsg_Mine.DevilMsg_Mine" } } } ] }
+```
+
+```json
+{ "schema_version": 1, "asset_type": "tbcr", "asset": "nkm_base",
+  "edits": [ { "id": "my-demon", "table": "base", "entry": {"index": 1003},
+               "writes": [ { "property": "talk_type", "value": {"$id": "talk"} },
+                           { "property": "replacement_talk_type", "value": 10 } ] } ] }
+```
+
+- A label must be used at least once where its entry is defined, or the mod is
+  left out ("is only referred to; nothing in this mod creates it"). Using it
+  where it is defined more than once (two edits of the same record) is fine.
+- Add `"prefer": <number>` next to `$id` where the entry is defined to ask for
+  a specific number if it is free (for example a demon ID that your pak assets
+  use): `{"$id": "demon", "prefer": 1003}`. If it is not free, the next free
+  number is used.
+- The number is the lowest one the base game leaves free and no other mod holds,
+  within the field's real range. It is recorded in `infinifusion-ids.json` next
+  to `infinifusion.ini` and kept for that mod and label, even if the mod is
+  removed. Keep that file. The same mods get the same numbers on another
+  installation.
+- `$id` works in data table `row` names, script message `label` names and TBCR
+`entry.index` and write values. It does not work in `fields`.
+
+When the game loads the asset, the entry is checked again: the row must still
+  have no message asset, the demon record must still be the unused placeholder,
+  a recipe's order must not be used by the loaded table. If not, that entry is
+  refused and the log says why.
+- If a space has no free number left, the mod is left out with a message.
+
+| Space | Created at | Referred to by | Free in the base game |
+| --- | --- | --- | --- |
+| `talk_type` | `DevilMsgTable` row name | NKM `talk_type`, `replacement_talk_type`; `GardenDevilSpeechTypeMsgTable` row | 4, 17, 18, 20, 21, 23-31, 96 |
+| `special_fusion_order` | `unite` `special_fusion` `sort_id` of an appended record | - | 62-65535 |
+| `demon_id` | `nkm_base` `base` `entry.index` | NKM `id`, `description_demon_id`, `enemy` index; `devil_ui_graphics` index; fusion `ingredients`, `result_id` | 265 unused placeholders, e.g. 1003-1100 |
+
+A new talk type gives the demon its own fusion and level-up lines only. The
+Demon Haunt has no lines for it, and the game then uses the demon's
+`replacement_talk_type`, as every base demon with its own talk type does. Set
+`replacement_talk_type` to a shared tone (for example 6, Ijin, or 10, Lady), or
+the Demon Haunt shows "No message to display". A demon that simply uses a shared
+tone sets `talk_type` to it and needs no row. The game reads names from the
+common `CharacterName` asset; give the name per language there.
+
+Explicit numbers still work. If two mods add the same new entry with a number,
+the log names both and suggests `$id`.
+
+## Values
+
+Plain JSON values cover most fields:
+
+| JSON | Used for |
+| --- | --- |
+| `true` / `false` | Boolean fields |
+| Whole number, such as `20` or `-3` | Integer fields. The size is checked against the real field. |
+| Number with `.` or `e`, such as `1.75` | Float fields |
+| String | String fields. In `object` edits a plain string is read as an enum value, for example `"E_SKILL_HIT_STAMP_TYPE::E_SKILL_HIT_STAMP_TYPE_SLASH"`. |
+| Object, such as `{"X": 1, "Y": 2}` | Struct fields |
+| Array | Array fields |
+
+When the field type needs to be explicit, wrap the value in a `$type` object:
+
+| `$type` | Form |
+| --- | --- |
+| `name` | `{"$type": "name", "value": "SomeName"}` |
+| `string` | `{"$type": "string", "value": "text"}` |
+| `enum` | `{"$type": "enum", "value": "EMyEnum::Value"}` |
+| `text` | `{"$type": "text", "value": "Shown text"}` (game text with no translation key), or `"value": {"ja": "...", "default": "..."}` with one string per language (see [Languages](#languages)) |
+| `localized_text` | `{"$type": "localized_text", "namespace": "...", "key": "...", "source": "..."}`: text the game already has, found by its key |
+| `object`, `class` | `{"$type": "object", "value": "/Game/Path.Object"}`; `null` means none |
+| `soft_object`, `soft_class` | `{"$type": "soft_object", "value": "/Game/Path.Object"}`; `null` means none |
+| `struct` | `{"$type": "struct", "value": {"X": 1}}` |
+| `array`, `set` | `{"$type": "set", "value": [1, 2, 3]}` |
+| `map` | `{"$type": "map", "value": [["key1", 10], ["key2", 20]]}` (list of key/value pairs) |
+
+Set text fields with `text` or `localized_text`. Do not try to edit the
+internal strings of a text value.
+
+## What happens when it goes wrong
+
+A mod is used whole or not at all. If any of its files has a JSON syntax error,
+a missing required field, an invalid value, an unknown field name or a path
+outside its mod folder, that mod is left out and every other mod loads. The log
+names the mod, the file and the reason in one line. On a reload, a mod whose new
+files fail keeps its previous version, and the log says so.
+
+When the game loads an asset, a new entry whose `$id` check fails is refused
+alone; everything else is applied. The log names the asset and the entry.

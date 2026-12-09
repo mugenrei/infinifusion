@@ -47,7 +47,9 @@ public:
     }
     [[nodiscard]] const std::vector<std::uint8_t>& as_bytes() const { return std::get<6>(data_); }
 
-    [[nodiscard]] ValueKind kind() const noexcept { return data_.index()==6 ? ValueKind::Bytes : static_cast<ValueKind>(data_.index()); }
+    [[nodiscard]] ValueKind kind() const noexcept {
+        return data_.index() == 6 ? ValueKind::Bytes : static_cast<ValueKind>(data_.index());
+    }
     [[nodiscard]] bool as_bool() const { return std::get<0>(data_); }
     [[nodiscard]] std::int64_t as_signed() const { return std::get<1>(data_); }
     [[nodiscard]] std::uint64_t as_unsigned() const { return std::get<2>(data_); }
@@ -60,7 +62,8 @@ public:
     [[nodiscard]] std::string debug_string() const;
 
 private:
-    using Data = std::variant<bool, std::int64_t, std::uint64_t, double, std::string, EnumSymbolValue, std::vector<std::uint8_t>>;
+    using Data = std::variant<bool, std::int64_t, std::uint64_t, double, std::string, EnumSymbolValue,
+                              std::vector<std::uint8_t>>;
     explicit Value(Data data) : data_(std::move(data)) {}
     Data data_;
 };

@@ -66,6 +66,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ExceptionHandling>Async</ExceptionHandling>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <AdditionalOptions>/utf-8 /Zc:__cplusplus /Zc:preprocessor %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -94,6 +95,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ExceptionHandling>Async</ExceptionHandling>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalOptions>/utf-8 /Zc:__cplusplus /Zc:preprocessor %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -126,24 +128,58 @@
     <ClInclude Include="src\core\table_patch.hpp" />
     <ClInclude Include="src\core\tbcr_patch.hpp" />
     <ClInclude Include="src\core\value.hpp" />
+    <ClInclude Include="src\formats\id_spaces.hpp" />
     <ClInclude Include="src\formats\json.hpp" />
     <ClInclude Include="src\formats\tbcr.hpp" />
     <ClInclude Include="src\formats\tbcr_schema.hpp" />
+    <ClInclude Include="src\formats\text_languages.hpp" />
     <ClInclude Include="src\host\api_host.hpp" />
     <ClInclude Include="src\host\client_session.hpp" />
     <ClInclude Include="src\host\game_services.hpp" />
+    <ClInclude Include="src\host\object_search.hpp" />
     <ClInclude Include="src\host\tbcr_service.hpp" />
+    <ClInclude Include="src\platform\filesystem.hpp" />
+    <ClInclude Include="src\platform\services.hpp" />
+    <ClInclude Include="src\platform\worker.hpp" />
     <ClInclude Include="src\runtime\build_profile.hpp" />
     <ClInclude Include="src\runtime\log_queue.hpp" />
     <ClInclude Include="src\runtime\runtime.hpp" />
+    <ClInclude Include="src\runtime\shared\client_settings.hpp" />
+    <ClInclude Include="src\runtime\shared\engine_services.hpp" />
+    <ClInclude Include="src\runtime\shared\runtime.hpp" />
+    <ClInclude Include="src\runtime\windows\build_descriptor.hpp" />
+    <ClInclude Include="src\runtime\windows\engine_bindings.hpp" />
     <ClInclude Include="src\unreal\blueprint_creation_trampoline.hpp" />
     <ClInclude Include="src\unreal\blueprint_template_trampoline.hpp" />
+    <ClInclude Include="src\unreal\engine_allocator.hpp" />
+    <ClInclude Include="src\unreal\engine_bindings.hpp" />
+    <ClInclude Include="src\unreal\engine_text.hpp" />
+    <ClInclude Include="src\unreal\engine_types.hpp" />
+    <ClInclude Include="src\unreal\function_dispatch.hpp" />
+    <ClInclude Include="src\unreal\game_services.hpp" />
+    <ClInclude Include="src\unreal\managed_value_bridge.hpp" />
+    <ClInclude Include="src\unreal\message_definition_provider.hpp" />
+    <ClInclude Include="src\unreal\mmi_source_publisher.hpp" />
+    <ClInclude Include="src\unreal\object_discovery.hpp" />
+    <ClInclude Include="src\unreal\object_inspection.hpp" />
+    <ClInclude Include="src\unreal\object_property_provider.hpp" />
+    <ClInclude Include="src\unreal\object_reflection.hpp" />
+    <ClInclude Include="src\unreal\object_serial.hpp" />
+    <ClInclude Include="src\unreal\object_targets.hpp" />
+    <ClInclude Include="src\unreal\property_chain.hpp" />
     <ClInclude Include="src\unreal\property_import.hpp" />
+    <ClInclude Include="src\unreal\property_layout.hpp" />
     <ClInclude Include="src\unreal\property_numeric.hpp" />
+    <ClInclude Include="src\unreal\property_path.hpp" />
     <ClInclude Include="src\unreal\property_text.hpp" />
+    <ClInclude Include="src\unreal\publication_context.hpp" />
     <ClInclude Include="src\unreal\reflected_name.hpp" />
+    <ClInclude Include="src\unreal\sparse_containers.hpp" />
+    <ClInclude Include="src\unreal\table_definition_provider.hpp" />
+    <ClInclude Include="src\unreal\tbcr_materializer.hpp" />
     <ClInclude Include="src\unreal\tbcr_publication.hpp" />
     <ClInclude Include="src\unreal\tbcr_source.hpp" />
+    <ClInclude Include="src\unreal\value_operations.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\adapters\json\json_mods.cpp" />
@@ -154,45 +190,93 @@
     <ClCompile Include="src\core\table_patch.cpp" />
     <ClCompile Include="src\core\tbcr_patch.cpp" />
     <ClCompile Include="src\core\value.cpp" />
+    <ClCompile Include="src\formats\id_spaces.cpp" />
     <ClCompile Include="src\formats\json.cpp" />
     <ClCompile Include="src\formats\tbcr.cpp" />
     <ClCompile Include="src\formats\tbcr_schema.cpp" />
+    <ClCompile Include="src\formats\text_languages.cpp" />
     <ClCompile Include="src\host\api_host.cpp" />
     <ClCompile Include="src\host\client_session.cpp" />
     <ClCompile Include="src\host\tbcr_service.cpp" />
-    <ClCompile Include="src\runtime\runtime.cpp" />
+    <ClCompile Include="src\platform\memory.cpp" />
+    <ClCompile Include="src\platform\windows\memory.cpp" />
+    <ClCompile Include="src\platform\windows\worker.cpp" />
+    <ClCompile Include="src\runtime\shared\client_settings.cpp" />
+    <ClCompile Include="src\runtime\shared\engine_services.cpp" />
+    <ClCompile Include="src\runtime\shared\runtime.cpp" />
+    <ClCompile Include="src\runtime\windows\engine_allocator.cpp" />
+    <ClCompile Include="src\runtime\windows\function_dispatch.cpp" />
+    <ClCompile Include="src\runtime\windows\object_serial.cpp" />
+    <ClCompile Include="src\runtime\windows\runtime.cpp" />
+    <ClCompile Include="src\runtime\windows\value_operations.cpp" />
+    <ClCompile Include="src\unreal\engine_text.cpp" />
+    <ClCompile Include="src\unreal\game_services.cpp" />
+    <ClCompile Include="src\unreal\managed_value_bridge.cpp" />
+    <ClCompile Include="src\unreal\message_definition_provider.cpp" />
+    <ClCompile Include="src\unreal\mmi_source_publisher.cpp" />
+    <ClCompile Include="src\unreal\object_discovery.cpp" />
+    <ClCompile Include="src\unreal\object_inspection.cpp" />
+    <ClCompile Include="src\unreal\object_property_provider.cpp" />
+    <ClCompile Include="src\unreal\object_reflection.cpp" />
+    <ClCompile Include="src\unreal\object_serial.cpp" />
+    <ClCompile Include="src\unreal\object_targets.cpp" />
+    <ClCompile Include="src\unreal\property_chain.cpp" />
     <ClCompile Include="src\unreal\property_import.cpp" />
+    <ClCompile Include="src\unreal\property_path.cpp" />
     <ClCompile Include="src\unreal\property_text.cpp" />
+    <ClCompile Include="src\unreal\publication_context.cpp" />
+    <ClCompile Include="src\unreal\sparse_containers.cpp" />
+    <ClCompile Include="src\unreal\table_definition_provider.cpp" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="src\bootstrap\proxy_stubs.asm" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="config\infinifusion.ini" />
     <None Include="src\bootstrap\proxy_exports.inc" />
     <None Include="src\bootstrap\winmm.def" />
-    <None Include="src\runtime\api_runtime.inc" />
-    <None Include="src\unreal\asset_load_provider.inc" />
-    <None Include="src\unreal\blueprint_template_boundary.inc" />
-    <None Include="src\unreal\engine_allocator_probe.inc" />
-    <None Include="src\unreal\game_services.inc" />
-    <None Include="src\unreal\managed_value_bridge.inc" />
-    <None Include="src\unreal\memory_copy.inc" />
-    <None Include="src\unreal\message_definition_provider.inc" />
-    <None Include="src\unreal\native_entry_hook.inc" />
-    <None Include="src\unreal\object_discovery.inc" />
-    <None Include="src\unreal\object_inspection.inc" />
-    <None Include="src\unreal\object_property_provider.inc" />
-    <None Include="src\unreal\object_reflection.inc" />
-    <None Include="src\unreal\object_serial.inc" />
-    <None Include="src\unreal\object_targets.inc" />
-    <None Include="src\unreal\property_chain.inc" />
-    <None Include="src\unreal\table_definition_provider.inc" />
-    <None Include="src\unreal\tbcr_trace.inc" />
+    <None Include="src\runtime\windows\api_runtime.inc" />
+    <None Include="src\runtime\windows\asset_load_hook.inc" />
+    <None Include="src\runtime\windows\blueprint_template_boundary.inc" />
+    <None Include="src\runtime\windows\native_entry_hook.inc" />
+    <None Include="src\runtime\windows\tbcr_trace.inc" />
+    <None Include="config\infinifusion.ini" />
     <None Include="ACKNOWLEDGEMENTS.md" />
+    <None Include="INSTALL-SWITCH.md" />
+    <None Include="INSTALL.md" />
     <None Include="LICENSE" />
     <None Include="MOD-FORMAT.md" />
     <None Include="README.md" />
+    <None Include="docs\Home.md" />
+    <None Include="docs\README.md" />
+    <None Include="docs\_sidebar.md" />
+    <None Include="docs\assets\cameras\PartyStatusCameraOffsetTable.md" />
+    <None Include="docs\assets\cameras\StatusBattleCameraSetUpTable.md" />
+    <None Include="docs\assets\cameras\StatusCameraSetUpTable.md" />
+    <None Include="docs\assets\cameras\TalkCameraOffsetTable.md" />
+    <None Include="docs\assets\demons\DevilAssetTable.md" />
+    <None Include="docs\assets\demons\DevilMsgTable.md" />
+    <None Include="docs\assets\demons\EventUnitePosition.md" />
+    <None Include="docs\assets\garden\GardenDevilParamTable.md" />
+    <None Include="docs\assets\garden\GardenDevilSpeechTypeMsgTable.md" />
+    <None Include="docs\assets\garden\GardenDevilUniqueMsgTable.md" />
+    <None Include="docs\assets\garden\Garden_DevilCollisionTable.md" />
+    <None Include="docs\assets\garden\Garden_DevilTalkAreaSizeTable.md" />
+    <None Include="docs\assets\localization\CharacterName.md" />
+    <None Include="docs\assets\localization\DevilProfile.md" />
+    <None Include="docs\cases\freecam.md" />
+    <None Include="docs\cases\new-demon.md" />
+    <None Include="docs\cases\rename-a-demon.md" />
+    <None Include="docs\cases\resize-a-demon.md" />
+    <None Include="docs\cases\skill-tweaks.md" />
+    <None Include="docs\concepts\blueprint-properties.md" />
+    <None Include="docs\concepts\data-tables.md" />
+    <None Include="docs\concepts\languages.md" />
+    <None Include="docs\concepts\manifest.md" />
+    <None Include="docs\concepts\new-entries.md" />
+    <None Include="docs\concepts\script-messages.md" />
+    <None Include="docs\concepts\tbcr-records.md" />
+    <None Include="docs\getting-started.md" />
+    <None Include="docs\troubleshooting.md" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

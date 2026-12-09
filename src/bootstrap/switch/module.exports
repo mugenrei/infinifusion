@@ -1,0 +1,4 @@
+{
+    global: infinifusion_switch_init; Infinifusion_QueryApi;
+    local: *;
+};

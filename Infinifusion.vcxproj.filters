@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="Source Files">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    <Filter Include="Configuration">
+      <UniqueIdentifier>{8943F583-ECBE-4DF3-9E49-76FF324A3B49}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Documentation">
+      <UniqueIdentifier>{A1FE4CD4-617E-460B-8BA4-90B01C5329C1}</UniqueIdentifier>
     </Filter>
     <Filter Include="Header Files">
       <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
       <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="Header Files\API">
+      <UniqueIdentifier>{C770F736-2396-4197-A63E-5E24CE0562D7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
     </Filter>
     <Filter Include="Source Files\Adapters">
       <UniqueIdentifier>{9A9DEE28-8958-45F4-A85B-C152B3C2A9B8}</UniqueIdentifier>
@@ -27,20 +36,23 @@
     <Filter Include="Source Files\Host">
       <UniqueIdentifier>{09DF6571-0857-4E2F-A08D-981D90A3CF09}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\Platform">
+      <UniqueIdentifier>{1E732373-6FB7-5635-B628-7C9FCDD83D83}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\Platform\Windows">
+      <UniqueIdentifier>{C53EF443-5BE0-5F09-97AF-5405B64CB1BE}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Source Files\Runtime">
       <UniqueIdentifier>{E024F442-CC42-4D90-A86A-3DC33B238210}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\Runtime\Shared">
+      <UniqueIdentifier>{DACC0BA5-5AEF-548F-BCCC-52DB613ADBCC}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\Runtime\Windows">
+      <UniqueIdentifier>{48FE8D45-E5C1-5CA0-A081-BA0E6504B4FB}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Source Files\Unreal">
       <UniqueIdentifier>{A5187FEA-0738-4F70-BAFB-47728DBDB452}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Header Files\API">
-      <UniqueIdentifier>{C770F736-2396-4197-A63E-5E24CE0562D7}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Configuration">
-      <UniqueIdentifier>{8943F583-ECBE-4DF3-9E49-76FF324A3B49}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Documentation">
-      <UniqueIdentifier>{A1FE4CD4-617E-460B-8BA4-90B01C5329C1}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
@@ -77,6 +89,9 @@
     <ClInclude Include="src\core\value.hpp">
       <Filter>Source Files\Core</Filter>
     </ClInclude>
+    <ClInclude Include="src\formats\id_spaces.hpp">
+      <Filter>Source Files\Formats</Filter>
+    </ClInclude>
     <ClInclude Include="src\formats\json.hpp">
       <Filter>Source Files\Formats</Filter>
     </ClInclude>
@@ -84,6 +99,9 @@
       <Filter>Source Files\Formats</Filter>
     </ClInclude>
     <ClInclude Include="src\formats\tbcr_schema.hpp">
+      <Filter>Source Files\Formats</Filter>
+    </ClInclude>
+    <ClInclude Include="src\formats\text_languages.hpp">
       <Filter>Source Files\Formats</Filter>
     </ClInclude>
     <ClInclude Include="src\host\api_host.hpp">
@@ -95,8 +113,20 @@
     <ClInclude Include="src\host\game_services.hpp">
       <Filter>Source Files\Host</Filter>
     </ClInclude>
+    <ClInclude Include="src\host\object_search.hpp">
+      <Filter>Source Files\Host</Filter>
+    </ClInclude>
     <ClInclude Include="src\host\tbcr_service.hpp">
       <Filter>Source Files\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="src\platform\filesystem.hpp">
+      <Filter>Source Files\Platform</Filter>
+    </ClInclude>
+    <ClInclude Include="src\platform\services.hpp">
+      <Filter>Source Files\Platform</Filter>
+    </ClInclude>
+    <ClInclude Include="src\platform\worker.hpp">
+      <Filter>Source Files\Platform</Filter>
     </ClInclude>
     <ClInclude Include="src\runtime\build_profile.hpp">
       <Filter>Source Files\Runtime</Filter>
@@ -107,28 +137,112 @@
     <ClInclude Include="src\runtime\runtime.hpp">
       <Filter>Source Files\Runtime</Filter>
     </ClInclude>
+    <ClInclude Include="src\runtime\shared\client_settings.hpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClInclude>
+    <ClInclude Include="src\runtime\shared\engine_services.hpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClInclude>
+    <ClInclude Include="src\runtime\shared\runtime.hpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClInclude>
+    <ClInclude Include="src\runtime\windows\build_descriptor.hpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="src\runtime\windows\engine_bindings.hpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClInclude>
     <ClInclude Include="src\unreal\blueprint_creation_trampoline.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\blueprint_template_trampoline.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
+    <ClInclude Include="src\unreal\engine_allocator.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\engine_bindings.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\engine_text.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\engine_types.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\function_dispatch.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\game_services.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\managed_value_bridge.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\message_definition_provider.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\mmi_source_publisher.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\object_discovery.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\object_inspection.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\object_property_provider.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\object_reflection.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\object_serial.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\object_targets.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\property_chain.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
     <ClInclude Include="src\unreal\property_import.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\property_layout.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\property_numeric.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
+    <ClInclude Include="src\unreal\property_path.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
     <ClInclude Include="src\unreal\property_text.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
+    <ClInclude Include="src\unreal\publication_context.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
     <ClInclude Include="src\unreal\reflected_name.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\sparse_containers.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\table_definition_provider.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\tbcr_materializer.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\tbcr_publication.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\tbcr_source.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\value_operations.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
   </ItemGroup>
@@ -157,6 +271,9 @@
     <ClCompile Include="src\core\value.cpp">
       <Filter>Source Files\Core</Filter>
     </ClCompile>
+    <ClCompile Include="src\formats\id_spaces.cpp">
+      <Filter>Source Files\Formats</Filter>
+    </ClCompile>
     <ClCompile Include="src\formats\json.cpp">
       <Filter>Source Files\Formats</Filter>
     </ClCompile>
@@ -164,6 +281,9 @@
       <Filter>Source Files\Formats</Filter>
     </ClCompile>
     <ClCompile Include="src\formats\tbcr_schema.cpp">
+      <Filter>Source Files\Formats</Filter>
+    </ClCompile>
+    <ClCompile Include="src\formats\text_languages.cpp">
       <Filter>Source Files\Formats</Filter>
     </ClCompile>
     <ClCompile Include="src\host\api_host.cpp">
@@ -175,13 +295,91 @@
     <ClCompile Include="src\host\tbcr_service.cpp">
       <Filter>Source Files\Host</Filter>
     </ClCompile>
-    <ClCompile Include="src\runtime\runtime.cpp">
-      <Filter>Source Files\Runtime</Filter>
+    <ClCompile Include="src\platform\memory.cpp">
+      <Filter>Source Files\Platform</Filter>
+    </ClCompile>
+    <ClCompile Include="src\platform\windows\memory.cpp">
+      <Filter>Source Files\Platform\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\platform\windows\worker.cpp">
+      <Filter>Source Files\Platform\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\shared\client_settings.cpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\shared\engine_services.cpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\shared\runtime.cpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\windows\engine_allocator.cpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\windows\function_dispatch.cpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\windows\object_serial.cpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\windows\runtime.cpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\runtime\windows\value_operations.cpp">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\engine_text.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\game_services.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\managed_value_bridge.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\message_definition_provider.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\mmi_source_publisher.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\object_discovery.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\object_inspection.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\object_property_provider.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\object_reflection.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\object_serial.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\object_targets.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\property_chain.cpp">
+      <Filter>Source Files\Unreal</Filter>
     </ClCompile>
     <ClCompile Include="src\unreal\property_import.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
+    <ClCompile Include="src\unreal\property_path.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
     <ClCompile Include="src\unreal\property_text.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\publication_context.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\sparse_containers.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unreal\table_definition_provider.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
   </ItemGroup>
@@ -191,70 +389,37 @@
     </MASM>
   </ItemGroup>
   <ItemGroup>
-    <None Include="config\infinifusion.ini">
-      <Filter>Configuration</Filter>
-    </None>
     <None Include="src\bootstrap\proxy_exports.inc">
       <Filter>Source Files\Bootstrap</Filter>
     </None>
     <None Include="src\bootstrap\winmm.def">
       <Filter>Source Files\Bootstrap</Filter>
     </None>
-    <None Include="src\runtime\api_runtime.inc">
-      <Filter>Source Files\Runtime</Filter>
+    <None Include="src\runtime\windows\api_runtime.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
     </None>
-    <None Include="src\unreal\asset_load_provider.inc">
-      <Filter>Source Files\Unreal</Filter>
+    <None Include="src\runtime\windows\asset_load_hook.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
     </None>
-    <None Include="src\unreal\blueprint_template_boundary.inc">
-      <Filter>Source Files\Unreal</Filter>
+    <None Include="src\runtime\windows\blueprint_template_boundary.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
     </None>
-    <None Include="src\unreal\engine_allocator_probe.inc">
-      <Filter>Source Files\Unreal</Filter>
+    <None Include="src\runtime\windows\native_entry_hook.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
     </None>
-    <None Include="src\unreal\game_services.inc">
-      <Filter>Source Files\Unreal</Filter>
+    <None Include="src\runtime\windows\tbcr_trace.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
     </None>
-    <None Include="src\unreal\managed_value_bridge.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\memory_copy.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\message_definition_provider.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\native_entry_hook.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\object_discovery.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\object_inspection.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\object_property_provider.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\object_reflection.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\object_serial.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\object_targets.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\property_chain.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\table_definition_provider.inc">
-      <Filter>Source Files\Unreal</Filter>
-    </None>
-    <None Include="src\unreal\tbcr_trace.inc">
-      <Filter>Source Files\Unreal</Filter>
+    <None Include="config\infinifusion.ini">
+      <Filter>Configuration</Filter>
     </None>
     <None Include="ACKNOWLEDGEMENTS.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="INSTALL-SWITCH.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="INSTALL.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="LICENSE">
@@ -264,6 +429,99 @@
       <Filter>Documentation</Filter>
     </None>
     <None Include="README.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\Home.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\README.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\_sidebar.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\cameras\PartyStatusCameraOffsetTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\cameras\StatusBattleCameraSetUpTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\cameras\StatusCameraSetUpTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\cameras\TalkCameraOffsetTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\demons\DevilAssetTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\demons\DevilMsgTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\demons\EventUnitePosition.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\garden\GardenDevilParamTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\garden\GardenDevilSpeechTypeMsgTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\garden\GardenDevilUniqueMsgTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\garden\Garden_DevilCollisionTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\garden\Garden_DevilTalkAreaSizeTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\localization\CharacterName.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\localization\DevilProfile.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\cases\freecam.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\cases\new-demon.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\cases\rename-a-demon.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\cases\resize-a-demon.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\cases\skill-tweaks.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\blueprint-properties.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\data-tables.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\languages.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\manifest.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\new-entries.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\script-messages.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\concepts\tbcr-records.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\getting-started.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\troubleshooting.md">
       <Filter>Documentation</Filter>
     </None>
   </ItemGroup>

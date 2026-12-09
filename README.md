@@ -1,8 +1,8 @@
 # Infinifusion
 
-Standalone JSON modding for SMTV Vengeance Steam.
+Standalone JSON modding for SMTV Vengeance, on Steam and Switch.
 
-Supports reflected UDataTable rows, ScriptMessageAsset entries, MMIAsset TBCR records and reflected UObject/Blueprint properties. For version 1.0.3a Steam build 17140961, haven't tested on other versions.
+Supports reflected UDataTable rows, ScriptMessageAsset entries, MMIAsset TBCR records and reflected UObject/Blueprint properties. For version 1.0.3a Steam build 17140961 and Switch 1.0.3, haven't tested on other versions.
 
 ## Build
 
@@ -29,7 +29,20 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
+### Switch
+
+Needs devkitPro with `switch-dev`. In its MSYS2 shell:
+
+```sh
+cmake -S switch -B build/switch -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/switch
+```
+
+That gives you `build/switch/subsdk9`. The `main.npdm` that goes with it is in the release zip.
+
 ## Install
+
+On Switch (Atmosphere), see [INSTALL-SWITCH.md](INSTALL-SWITCH.md). On Steam:
 
 - Copy `winmm.dll` and `infinifusion.ini` to the runtime folder on `Project/Binaries/Win64`.
 

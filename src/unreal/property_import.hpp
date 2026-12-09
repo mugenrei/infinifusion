@@ -23,7 +23,7 @@ struct ImportCallbacks {
     std::function<void(std::uintptr_t, std::string_view)> scalar_validation;
 };
 
-[[nodiscard]] std::vector<std::string> prepare_property_import(
-    std::uintptr_t property, std::string_view text, const ImportCallbacks& callbacks);
+[[nodiscard]] std::vector<std::string> prepare_property_import(std::uintptr_t property, std::string_view text,
+                                                               const ImportCallbacks& callbacks);
 
 }

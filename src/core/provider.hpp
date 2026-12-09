@@ -63,9 +63,12 @@ public:
     virtual bool change_driven() const noexcept { return false; }
     virtual Result<Region> bind(const ResourceLocator&, const PropertyPath&) = 0;
     virtual Result<Region> bind_owned(const ResourceLocator& locator, const PropertyPath& path,
-                                      std::string_view) { return bind(locator, path); }
+                                      std::string_view) {
+        return bind(locator, path);
+    }
 
     virtual Error validate(const Region&) = 0;
+
     virtual Result<EncodedValue> prepare(const Region& region, const Value& value) {
         return encode_value(value, region.type);
     }

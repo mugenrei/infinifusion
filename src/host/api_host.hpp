@@ -5,9 +5,13 @@
 #include "core/table_patch.hpp"
 #include "infinifusion/api.h"
 #include "host/game_services.hpp"
+#ifdef INFINIFUSION_DEVELOPMENT
+#include "host/capture_service.hpp"
+#endif
 #include <functional>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace infinifusion::host {
@@ -16,6 +20,11 @@ struct TimingWindow {
     uint64_t count{}, dropped{}, p50_us{}, p95_us{}, p99_us{}, max_us{};
     uint64_t prefix_max_us{}, reconcile_max_us{}, status_max_us{};
     uint64_t bind_max_us{}, prepare_max_us{};
+    uint64_t admission_max_us{}, dispatch_max_us{}, properties_max_us{};
+};
+
+struct PublicationSupport {
+    bool tbcr_update{}, tbcr_append{}, table{}, message{};
 };
 
 class Host {
@@ -26,16 +35,26 @@ public:
     Host& operator=(const Host&) = delete;
     core::Error add_provider(std::shared_ptr<core::Provider> provider);
     void set_game_services(std::shared_ptr<GameServices> services);
+#ifdef INFINIFUSION_DEVELOPMENT
+    void set_capture_service(std::shared_ptr<CaptureService>);
+#endif
+    void set_publication_support(PublicationSupport support);
+    void set_backend_info(const IF_BackendInfo&);
     void executor_tick(std::chrono::steady_clock::time_point deadline = {},
                        std::chrono::steady_clock::time_point callback_start = {});
 
     bool executor_definitions(std::chrono::steady_clock::time_point deadline);
 
-    bool executor_object_definitions(std::string_view target,
-                                     std::chrono::steady_clock::time_point deadline,
+    bool executor_object_definitions(std::string_view target, std::chrono::steady_clock::time_point deadline,
                                      bool refresh = true);
 
     std::vector<std::string> object_targets();
+
+    std::optional<std::vector<std::string>> changed_object_targets(uint64_t& generation);
+
+    std::optional<std::vector<std::string>> changed_definition_packages(uint64_t& generation);
+
+    void log(std::string_view source, uint32_t level, std::string_view message);
     void drain_logs(const std::function<void(std::string_view)>& sink);
     TimingWindow drain_timing();
     void set_runtime_ready(bool ready);
@@ -43,6 +62,7 @@ public:
     bool notify_target(std::string_view provider, std::string_view target);
     void fault(std::string message);
     IF_Api api() const;
+
     std::vector<core::TbcrPatchProvider::Definition> tbcr_definitions();
     std::vector<core::TablePatchProvider::Definition> table_definitions();
     std::vector<core::TablePatchProvider::Definition> message_definitions();
@@ -50,6 +70,7 @@ public:
     void tbcr_observed(std::string_view asset, const IF_TbcrState& state);
     struct Impl;
     Impl& impl();
+
 private:
     bool executor_pass(std::chrono::steady_clock::time_point deadline,
                        std::chrono::steady_clock::time_point callback_start, bool definitions,

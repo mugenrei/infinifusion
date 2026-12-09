@@ -59,8 +59,7 @@ inline Error make_error(ErrorCode code, std::string message) {
     return Error{code, std::move(message)};
 }
 
-template <class T>
-class Result {
+template <class T> class Result {
 public:
     Result(T value) : data_(std::in_place_index<0>, std::move(value)) {}
     Result(Error error) : data_(std::in_place_index<1>, std::move(error)) {}
