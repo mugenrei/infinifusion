@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Infinifusion - SMT V:V Modding Wiki</title>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+  <meta name="description" content="Asset reference and modding guides for Shin Megami Tensei V: Vengeance via Infinifusion">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0">
+  
+  <!-- Theme Stylesheet (Dark / Light support) -->
+  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify-darklight-theme@latest/dist/style.min.css">
+  
+  <style>
+    :root {
+      --theme-color: #0284c7;
+    }
+    .markdown-section pre > code {
+      font-size: 0.9rem;
+      border-radius: 4px;
+    }
+    .sidebar-nav li > a {
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">Loading documentation...</div>
+  <script>
+    window.$docsify = {
+      name: 'Infinifusion',
+      repo: 'https://github.com/mugenrei/infinifusion',
+      homepage: 'README.md',
+      loadSidebar: true,
+      alias: {
+        '/.*/_sidebar.md': '/_sidebar.md',
+        '/.*/_Sidebar.md': '/_sidebar.md'
+      },
+      subMaxLevel: 3,
+      auto2top: true,
+      search: {
+        maxAge: 86400000,
+        paths: 'auto',
+        placeholder: 'Search the wiki...',
+        noData: 'Nothing found',
+        depth: 4
+      },
+      copyCode: {
+        buttonText: 'Copy',
+        errorText: 'Error',
+        successText: 'Copied'
+      },
+      darklightTheme: {
+        siteFont: 'Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, sans-serif',
+        defaultTheme: 'dark',
+        codeFontFamily: 'Consolas, Menlo, Monaco, monospace',
+        bodyFontSize: '15px',
+        dark: {
+          accent: '#38bdf8',
+          toogleBackground: '#ffffff',
+          background: '#0b0f19',
+          textColor: '#e2e8f0',
+          codeTextColor: '#f8fafc',
+          codeBackgroundColor: '#111827',
+          borderColor: '#1e293b',
+          blockQuoteColour: '#94a3b8',
+          highlightColor: '#38bdf8',
+          sidebarSublink: '#94a3b8'
+        },
+        light: {
+          accent: '#0284c7',
+          toogleBackground: '#1e293b',
+          background: '#ffffff',
+          textColor: '#1e293b',
+          codeTextColor: '#0f172a',
+          codeBackgroundColor: '#f1f5f9',
+          borderColor: '#e2e8f0',
+          blockQuoteColour: '#64748b',
+          highlightColor: '#0284c7',
+          sidebarSublink: '#64748b'
+        }
+      }
+    };
+  </script>
+
+  <!-- Docsify Core -->
+  <script src="//cdn.jsdelivr.net/npm/docsify/lib/docsify.min.js"></script>
+
+  <!-- Dark / Light Theme Toggle -->
+  <script src="//cdn.jsdelivr.net/npm/docsify-darklight-theme@latest/dist/index.min.js"></script>
+
+  <!-- Search Plugin -->
+  <script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js"></script>
+
+  <!-- Copy Code Plugin -->
+  <script src="//cdn.jsdelivr.net/npm/docsify-copy-code/dist/docsify-copy-code.min.js"></script>
+
+  <!-- Image Zoom Plugin -->
+  <script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/zoom-image.min.js"></script>
+
+  <!-- Syntax Highlighting (PrismJS) -->
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-json.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-c.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-cpp.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-powershell.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-ini.min.js"></script>
+</body>
+</html>
