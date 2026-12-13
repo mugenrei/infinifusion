@@ -20,9 +20,15 @@
 
 * **Tables**
   * Demons
+    * [NKMBaseTable](assets/demons/NKMBaseTable.md)
     * [DevilAssetTable](assets/demons/DevilAssetTable.md)
+    * [DevilUIGraphicsTable](assets/demons/DevilUIGraphicsTable.md)
     * [DevilMsgTable](assets/demons/DevilMsgTable.md)
     * [EventUnitePosition](assets/demons/EventUnitePosition.md)
+  * Skills
+    * [SkillData](assets/skills/SkillData.md)
+  * Fusion
+    * [UniteTable](assets/fusion/UniteTable.md)
   * Cameras
     * [StatusCameraSetUpTable](assets/cameras/StatusCameraSetUpTable.md)
     * [StatusBattleCameraSetUpTable](assets/cameras/StatusBattleCameraSetUpTable.md)
@@ -37,6 +43,16 @@
   * Text
     * [CharacterName](assets/localization/CharacterName.md)
     * [DevilProfile](assets/localization/DevilProfile.md)
+
+* **ID lists**
+  * [All lists](ids/README.md)
+  * [Demons](ids/demons.md)
+  * [Skills](ids/skills.md)
+  * [Races](ids/races.md)
+  * [Elements and codes](ids/elements.md)
+  * [Items](ids/items.md)
+  * [Talk types](ids/talk-types.md)
+  * [Special fusions](ids/special-fusions.md)
 
 * **Links**
   * [GitHub](https://github.com/mugenrei/infinifusion)
