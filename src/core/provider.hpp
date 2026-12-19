@@ -61,6 +61,8 @@ public:
     virtual std::string_view id() const noexcept = 0;
 
     virtual bool change_driven() const noexcept { return false; }
+
+    virtual bool logical_definition() const noexcept { return false; }
     virtual Result<Region> bind(const ResourceLocator&, const PropertyPath&) = 0;
     virtual Result<Region> bind_owned(const ResourceLocator& locator, const PropertyPath& path,
                                       std::string_view) {

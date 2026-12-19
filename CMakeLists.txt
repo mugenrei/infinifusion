@@ -1,13 +1,51 @@
 cmake_minimum_required(VERSION 3.24)
-project(infinifusion VERSION 1.0.0 LANGUAGES C CXX ASM_MASM)
+project(infinifusion VERSION 1.1.0 LANGUAGES C CXX ASM_MASM)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Infinifusion builds with 64-bit MSVC only")
 endif()
 
+add_library(lua STATIC
+    third_party/lua/lapi.c
+    third_party/lua/lauxlib.c
+    third_party/lua/lbaselib.c
+    third_party/lua/lcode.c
+    third_party/lua/lcorolib.c
+    third_party/lua/lctype.c
+    third_party/lua/ldblib.c
+    third_party/lua/ldebug.c
+    third_party/lua/ldo.c
+    third_party/lua/ldump.c
+    third_party/lua/lfunc.c
+    third_party/lua/lgc.c
+    third_party/lua/linit.c
+    third_party/lua/liolib.c
+    third_party/lua/llex.c
+    third_party/lua/lmathlib.c
+    third_party/lua/lmem.c
+    third_party/lua/loadlib.c
+    third_party/lua/lobject.c
+    third_party/lua/lopcodes.c
+    third_party/lua/loslib.c
+    third_party/lua/lparser.c
+    third_party/lua/lstate.c
+    third_party/lua/lstring.c
+    third_party/lua/lstrlib.c
+    third_party/lua/ltable.c
+    third_party/lua/ltablib.c
+    third_party/lua/ltm.c
+    third_party/lua/lundump.c
+    third_party/lua/lutf8lib.c
+    third_party/lua/lvm.c
+    third_party/lua/lzio.c
+)
+target_include_directories(lua PUBLIC third_party/lua)
+set_target_properties(lua PROPERTIES C_STANDARD 99 MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 add_library(winmm SHARED
     src/adapters/json/json_mods.cpp
     src/adapters/json/property_values.cpp
+    src/adapters/lua/lua_mod.cpp
     src/bootstrap/proxy.cpp
     src/core/engine.cpp
     src/core/provider.cpp
@@ -19,8 +57,11 @@ add_library(winmm SHARED
     src/formats/tbcr.cpp
     src/formats/tbcr_schema.cpp
     src/formats/text_languages.cpp
+    src/game/constants.cpp
+    src/game/unit_cap.cpp
     src/host/api_host.cpp
     src/host/client_session.cpp
+    src/host/lua_client.cpp
     src/host/tbcr_service.cpp
     src/platform/memory.cpp
     src/platform/windows/memory.cpp
@@ -34,6 +75,7 @@ add_library(winmm SHARED
     src/runtime/windows/runtime.cpp
     src/runtime/windows/value_operations.cpp
     src/unreal/engine_text.cpp
+    src/unreal/function_hooks.cpp
     src/unreal/game_services.cpp
     src/unreal/managed_value_bridge.cpp
     src/unreal/message_definition_provider.cpp
@@ -47,6 +89,7 @@ add_library(winmm SHARED
     src/unreal/property_chain.cpp
     src/unreal/property_import.cpp
     src/unreal/property_path.cpp
+    src/unreal/property_scalar.cpp
     src/unreal/property_text.cpp
     src/unreal/publication_context.cpp
     src/unreal/sparse_containers.cpp
@@ -59,7 +102,7 @@ target_compile_features(winmm PRIVATE cxx_std_20)
 target_compile_definitions(winmm PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE INFINIFUSION_NATIVE_API=1)
 target_compile_options(winmm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive- /EHa /utf-8 /Zc:__cplusplus /Zc:preprocessor>)
 target_link_options(winmm PRIVATE /PDBALTPATH:winmm.pdb)
-target_link_libraries(winmm PRIVATE kernel32 psapi version)
+target_link_libraries(winmm PRIVATE lua kernel32 psapi version)
 set_target_properties(winmm PROPERTIES PREFIX "" MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_custom_command(TARGET winmm POST_BUILD

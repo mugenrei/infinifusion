@@ -18,6 +18,7 @@ public:
         std::vector<std::pair<std::uint32_t, std::uint32_t>> unique;
     };
     std::string_view id() const noexcept override { return "smtvv.tbcr"; }
+    bool logical_definition() const noexcept override { return true; }
     Result<Region> bind(const ResourceLocator&, const PropertyPath&) override;
     Result<Region> bind_owned(const ResourceLocator&, const PropertyPath&,
                               std::string_view owner_id) override;

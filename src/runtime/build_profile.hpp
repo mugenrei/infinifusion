@@ -17,8 +17,7 @@ constexpr bool log_enabled(std::string_view level, bool debug, std::string_view 
     if (level == "WARN" || level == "ERROR" || level == "FATAL")
         return true;
     if (level == "INFO") {
-        for (const auto prefix : {"TBCR source", "TBCR outcome", "TBCR initial", "TABLE outcome",
-                                  "TBCR trace armed", "Fusion initializer discovery"})
+        for (const auto prefix : {"TBCR source", "TBCR outcome", "TBCR initial", "TABLE outcome"})
             if (message.starts_with(prefix))
                 return false;
         return true;

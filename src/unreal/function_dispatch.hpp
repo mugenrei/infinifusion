@@ -12,6 +12,9 @@ struct DispatchEntry {
 };
 struct DispatchOutcome {
     bool entered{}, returned{};
+
+    std::uint32_t fault_code{};
+    std::uintptr_t fault_address{};
 };
 
 class FunctionDispatcher {

@@ -19,6 +19,7 @@ struct TbcrMaterialization {
     std::uint32_t update_records{}, append_records{}, before_bytes{}, after_bytes{};
     std::uint32_t before_hash{}, after_hash{};
     std::vector<std::string> refused;
+    std::vector<std::uint32_t> table_records;
 };
 
 template <class ValidIdentity, class ReadHeader, class Read, class Write, class Writable,
@@ -185,6 +186,8 @@ public:
         TbcrBufferHeader published{};
         if (!access.read_header(published) || !access.valid_identity())
             throw std::runtime_error("TBCR source publication identity outcome unknown");
+        for (const auto& section : target_document.sections())
+            partial.table_records.push_back(section.record_count);
         projection->second.last = std::move(candidate.bytes);
         projection->second.data = reinterpret_cast<std::uintptr_t>(published.data);
         partial.before_hash = fingerprint(original);

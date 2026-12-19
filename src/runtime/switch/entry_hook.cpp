@@ -27,6 +27,6 @@ platform::switch_runtime::CodePatch install_postload_hook(u64 entry) {
     for (unsigned i = 0; i < 8; ++i)
         replacement[8 + i] = static_cast<u8>(callback >> (i * 8));
     __atomic_store_n(&infinifusion_switch_postload_resume, entry + displaced_size, __ATOMIC_RELEASE);
-    return platform::switch_runtime::replace_startup_code(entry, expected, replacement, displaced_size);
+    return platform::switch_runtime::replace_code(entry, expected, replacement, displaced_size);
 }
 }

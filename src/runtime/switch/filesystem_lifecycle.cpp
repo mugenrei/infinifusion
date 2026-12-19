@@ -25,6 +25,6 @@ platform::switch_runtime::CodePatch observe_rom_mount(u64 sdk_base, FilesystemMo
     mounted = callback;
     const auto entry = sdk_base + build::SdkFilesystem::mount_rom_rva;
     __atomic_store_n(&infinifusion_switch_mount_resume, entry + displaced_size, __ATOMIC_RELEASE);
-    return platform::switch_runtime::replace_startup_code(entry, expected, replacement, displaced_size);
+    return platform::switch_runtime::replace_code(entry, expected, replacement, displaced_size);
 }
 }

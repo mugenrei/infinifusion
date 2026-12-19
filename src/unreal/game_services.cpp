@@ -5,6 +5,7 @@
 #include "host/object_search.hpp"
 #include "formats/json.hpp"
 #include "platform/worker.hpp"
+#include <cstdio>
 #include <map>
 #include <unordered_set>
 #include <utility>
@@ -167,6 +168,8 @@ public:
                     discovery_.loaded(candidate);
                 }
             }
+
+            discovery_.find_now(call.target.target, deadline);
             const auto selected = targets_.select(call.target);
             if (!selected)
                 throw selected.error();
@@ -350,7 +353,12 @@ public:
                 fail(Code::GuardMismatch, "ProcessEvent route changed before dispatch");
             if (!dispatch.returned) {
                 quarantine();
-                fail(Code::Faulted, "ProcessEvent faulted; game effects/parameter ownership uncertain");
+                char where[64]{};
+                if (dispatch.fault_code)
+                    std::snprintf(where, sizeof(where), " (exception 0x%08X at 0x%llX)", dispatch.fault_code,
+                                  static_cast<unsigned long long>(dispatch.fault_address));
+                fail(Code::Faulted, "ProcessEvent faulted" + std::string(where) +
+                                        "; game effects/parameter ownership uncertain");
             }
 
             const auto current_registry = bindings_.registry();
@@ -393,16 +401,22 @@ public:
             outcome.error = infinifusion::core::make_error(Code::ReadFailed, error.what());
         }
 
+        const auto cleanup_failed = [&](const std::exception& error) {
+            if (outcome.error.ok())
+                outcome.error = infinifusion::core::make_error(Code::ReadFailed, error.what());
+            else
+                outcome.error.message += std::string("; then ") + error.what();
+        };
         try {
             frame.cleanup();
         } catch (const std::exception& error) {
-            outcome.error = infinifusion::core::make_error(Code::ReadFailed, error.what());
+            cleanup_failed(error);
         }
         for (auto it = conditions.rbegin(); it != conditions.rend(); ++it) {
             try {
                 it->expected.cleanup();
             } catch (const std::exception& error) {
-                outcome.error = infinifusion::core::make_error(Code::ReadFailed, error.what());
+                cleanup_failed(error);
             }
         }
         if (outcome.json.empty())

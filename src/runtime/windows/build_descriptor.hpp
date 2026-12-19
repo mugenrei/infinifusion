@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/constants.hpp"
 #include "unreal/property_layout.hpp"
 #include "unreal/property_chain.hpp"
 #include "unreal/engine_bindings.hpp"
@@ -206,11 +207,65 @@ struct Objects {
                                                          .function_parameter_bytes = 0xb6,
                                                          .function_num_parameters = 0xb4,
                                                          .function_return_offset = 0xb8,
+                                                         .function_native = 0xd8,
                                                          .table_row_struct = 0x28,
                                                          .table_row_map = 0x30,
                                                          .table_pair_name = 0,
                                                          .table_pair_value = 8,
                                                          .table_pair_stride = 24};
+};
+
+struct ScriptCalls {
+    using Image = build::Image;
+    static constexpr std::uintptr_t natives_rva = 0x43F9210;
+    struct Handler {
+        std::uint8_t opcode;
+        std::uintptr_t rva;
+        std::size_t size;
+        std::array<std::uint8_t, 32> prefix;
+    };
+    static constexpr std::array<Handler, 3> handlers{{
+        {0x00, 0x10C3190, 32, {0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x48, 0x83, 0xEC, 0x60, 0x48,
+                               0x8B, 0x42, 0x20, 0x48, 0x8B, 0xE9, 0x4D, 0x8B, 0xC8, 0x48, 0x8B,
+                               0xF2, 0x48, 0x8B, 0x08, 0x48, 0x83, 0xC0, 0x08, 0x48, 0x89}},
+        {0x48, 0x10C3140, 32, {0x48, 0x8B, 0x42, 0x20, 0x4D, 0x8B, 0xC8, 0x48, 0x8B, 0x08, 0x48,
+                               0x83, 0xC0, 0x08, 0x48, 0x89, 0x42, 0x20, 0x48, 0x8B, 0x42, 0x78,
+                               0x48, 0x89, 0x4A, 0x30, 0x48, 0x39, 0x08, 0x74, 0x0A, 0x90}},
+        {0x68, 0x10C0D20, 32, {0x48, 0x8B, 0x42, 0x20, 0x4C, 0x8B, 0x08, 0x48, 0x83, 0xC0, 0x08,
+                               0x48, 0x89, 0x42, 0x20, 0x49, 0x8B, 0x49, 0x20, 0x48, 0x8B, 0x89,
+                               0x18, 0x01, 0x00, 0x00, 0x49, 0xFF, 0xA1, 0xD8, 0x00, 0x00}},
+    }};
+    static constexpr unreal::ScriptCallLayout layout{.frame_node = 0x10,
+                                                     .frame_object = 0x18,
+                                                     .frame_code = 0x20,
+                                                     .frame_locals = 0x28,
+                                                     .frame_most_recent_property = 0x30,
+                                                     .frame_most_recent_address = 0x38,
+                                                     .frame_out_parms = 0x78,
+                                                     .frame_current_native = 0x88,
+                                                     .out_property = 0,
+                                                     .out_address = 8,
+                                                     .out_next = 0x10,
+                                                     .out_record_size = 0x18,
+                                                     .local_variable = 0x00,
+                                                     .local_out_variable = 0x48,
+                                                     .end_parameters = 0x16,
+                                                     .call_math = 0x68};
+    struct Code {
+        std::uintptr_t rva;
+        std::size_t size;
+        std::array<std::uint8_t, 32> prefix;
+    };
+
+    static constexpr Code script_function{
+        0x10B3BD0, 32, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57,
+                        0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x4C, 0x8B, 0x72, 0x10, 0x49, 0x8B, 0xF8, 0x48}};
+
+    static constexpr std::uintptr_t script_body_rva = 0x10B3CE0;
+    static constexpr std::array<std::uint8_t, 5> script_body_prologue{0x48, 0x89, 0x5C, 0x24, 0x08};
+    static constexpr std::array<std::uint8_t, 27> script_body_following{
+        0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xEC, 0x70, 0x48, 0x8B, 0x05, 0xC2,
+        0x6E, 0x22, 0x03, 0x48, 0x33, 0xC4, 0x48, 0x89, 0x44, 0x24, 0x60, 0x48, 0x8B};
 };
 
 struct Tick {
@@ -229,6 +284,108 @@ struct Hooks {
     static constexpr std::array<std::uint8_t, 26> following{
         0x48, 0x8B, 0xD9, 0x8B, 0x49, 0x08, 0x8B, 0xC1, 0xC1, 0xE8, 0x0C, 0xA8, 0x01,
         0x74, 0x63, 0x0F, 0xBA, 0xF1, 0x0C, 0x89, 0x4B, 0x08, 0x48, 0x8B, 0xCB, 0xE8};
+};
+
+struct UniteParser {
+    using Image = build::Image;
+    static constexpr std::uintptr_t entry_rva = 0xB1CA60;
+    static constexpr std::array<std::uint8_t, 5> prologue{0x48, 0x89, 0x4C, 0x24, 0x08};
+    static constexpr std::array<std::uint8_t, 14> following{0x55, 0x56, 0x41, 0x55, 0x48, 0x8B, 0xEC,
+                                                            0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00};
+};
+
+struct UnitCap {
+    using Image = build::Image;
+    static constexpr std::uintptr_t entry_rva = 0xAAF010;
+    static constexpr std::array<std::uint8_t, 5> prologue{0x44, 0x88, 0x44, 0x24, 0x18};
+    static constexpr std::array<std::uint8_t, 21> following{0x48, 0x89, 0x4C, 0x24, 0x08, 0x53, 0x55,
+                                                            0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41,
+                                                            0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x38};
+};
+
+namespace limit_999 {
+constexpr auto imm = game::CodeSite::Encoding::X86Imm32;
+constexpr game::CodeSite cmp_ecx(std::uintptr_t rva) { return {rva, 0, imm, 2, 6, {0x81, 0xF9, 0xE7, 0x03, 0, 0}}; }
+constexpr game::CodeSite cmp_edx(std::uintptr_t rva) { return {rva, 0, imm, 2, 6, {0x81, 0xFA, 0xE7, 0x03, 0, 0}}; }
+constexpr game::CodeSite cmp_eax(std::uintptr_t rva) { return {rva, 0, imm, 1, 5, {0x3D, 0xE7, 0x03, 0, 0}}; }
+constexpr game::CodeSite mov_ebx(std::uintptr_t rva) { return {rva, 0, imm, 1, 5, {0xBB, 0xE7, 0x03, 0, 0}}; }
+constexpr game::CodeSite mov_edi(std::uintptr_t rva) { return {rva, 0, imm, 1, 5, {0xBF, 0xE7, 0x03, 0, 0}}; }
+constexpr game::CodeSite mov_ecx(std::uintptr_t rva) { return {rva, 0, imm, 1, 5, {0xB9, 0xE7, 0x03, 0, 0}}; }
+}
+struct StatItems {
+    using Image = build::Image;
+    using Site = game::CodeSite;
+    struct Entry {
+        std::uintptr_t rva;
+        std::array<std::uint8_t, 5> prologue;
+        std::array<std::uint8_t, 14> following;
+    };
+    static constexpr std::array<std::uint8_t, 5> save_rbx_8{0x48, 0x89, 0x5C, 0x24, 0x08},
+        save_rbx_10{0x48, 0x89, 0x5C, 0x24, 0x10}, save_rbx_18{0x48, 0x89, 0x5C, 0x24, 0x18};
+
+    static constexpr Entry nahobino_add{
+        0xA54300, save_rbx_8, {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC}};
+    static constexpr std::array<Site, 3> nahobino_add_hp{limit_999::cmp_ecx(0xA5437B), limit_999::cmp_eax(0xA54386), limit_999::mov_ebx(0xA5438D)};
+    static constexpr std::array<Site, 3> nahobino_add_mp{limit_999::cmp_ecx(0xA54345), limit_999::cmp_eax(0xA54350), limit_999::mov_ebx(0xA54357)};
+
+    static constexpr Entry demon_add{
+        0xA543C0, save_rbx_8, {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41}};
+    static constexpr std::array<Site, 3> demon_add_hp{limit_999::cmp_ecx(0xA54450), limit_999::cmp_eax(0xA5445B), limit_999::mov_edi(0xA54462)};
+    static constexpr std::array<Site, 3> demon_add_mp{limit_999::cmp_ecx(0xA5441C), limit_999::cmp_eax(0xA54427), limit_999::mov_edi(0xA5442E)};
+
+    static constexpr Entry nahobino_preview{
+        0xA54AF0, save_rbx_10, {0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C}};
+    static constexpr std::array<Site, 2> nahobino_preview_hp{limit_999::mov_ecx(0xA54D13), limit_999::cmp_edx(0xA54D1E)};
+    static constexpr std::array<Site, 2> nahobino_preview_mp{limit_999::mov_ecx(0xA54DE4), limit_999::cmp_edx(0xA54DEF)};
+
+    static constexpr Entry demon_preview{
+        0xA55090, save_rbx_10, {0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8B, 0xEC}};
+    static constexpr std::array<Site, 2> demon_preview_hp{limit_999::mov_ecx(0xA5536A), limit_999::cmp_edx(0xA55374)};
+    static constexpr std::array<Site, 2> demon_preview_mp{limit_999::mov_ecx(0xA5543A), limit_999::cmp_edx(0xA55445)};
+
+    static constexpr Entry demon_use{
+        0xA557C0, save_rbx_18, {0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x45, 0x33, 0xFF}};
+    static constexpr std::array<Site, 3> demon_use_mp{limit_999::cmp_edx(0xA55AC2), limit_999::mov_ecx(0xA55ACA), limit_999::cmp_eax(0xA55AD5)};
+
+    static constexpr Entry nahobino_use{
+        0xA55CD0, save_rbx_10, {0x48, 0x89, 0x6C, 0x24, 0x18, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48}};
+    static constexpr std::array<Site, 3> nahobino_use_mp{limit_999::cmp_edx(0xA55F17), limit_999::mov_ecx(0xA55F1F), limit_999::cmp_eax(0xA55F29)};
+};
+
+struct Facts {
+    using Image = build::Image;
+
+    static constexpr std::uintptr_t passive_record_rva = 0xB0F010;
+    static constexpr std::array<std::uint8_t, 5> passive_record{0xE9, 0x7B, 0xC3, 0xAB, 0x06};
+    static constexpr std::uintptr_t passive_record_body_rva = 0x75CB390;
+    static constexpr std::array<std::uint8_t, 16> passive_record_body{0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCB,
+                                                                      0xE8, 0x83, 0xE1, 0x55, 0xF9, 0x89, 0xDA, 0x48};
+};
+
+struct Capacity {
+    using Image = build::Image;
+    using Site = game::CodeSite;
+    using Encoding = Site::Encoding;
+    static constexpr std::int8_t count = 0, highest = -1, below_highest = -2;
+    static constexpr std::array<Site, 8> miracle_count{{
+
+        Site{0xACC170, count, Encoding::X86Imm32, 1, 5, {0xB8, 0x92, 0x00, 0x00, 0x00}},
+
+        Site{0x735ACF6, below_highest, Encoding::X86Imm32, 1, 5, {0x3D, 0x90, 0x00, 0x00, 0x00}},
+
+        Site{0xACBC64, highest, Encoding::X86Imm32, 2, 6, {0x81, 0xFB, 0x91, 0x00, 0x00, 0x00}},
+
+        Site{0xACC05F, count, Encoding::X86Imm32, 2, 6, {0x81, 0xFB, 0x92, 0x00, 0x00, 0x00}},
+
+        Site{0xACC711, count, Encoding::X86Imm32, 2, 6, {0x81, 0xFB, 0x92, 0x00, 0x00, 0x00}},
+
+        Site{0x7315CA0, highest, Encoding::X86Imm32, 2, 6, {0x81, 0xFB, 0x91, 0x00, 0x00, 0x00}},
+
+        Site{0x7315DA6, count, Encoding::X86Imm32, 2, 6, {0x81, 0xFB, 0x92, 0x00, 0x00, 0x00}},
+
+        Site{0x73621A8, count, Encoding::X86Imm32, 2, 6, {0x81, 0xFB, 0x92, 0x00, 0x00, 0x00}},
+    }};
+    static constexpr std::array<game::CapacitySites, 1> bindings{{{&game::miracle_count, miracle_count}}};
 };
 
 struct Diagnostics {

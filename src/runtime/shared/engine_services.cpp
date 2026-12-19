@@ -38,7 +38,8 @@ EngineServices::EngineServices(host::Host& host, unreal::ReflectionBindings& bin
       game_(unreal::make_game_services(bindings, discovery_, targets_, values, allocator, dispatch_, log)),
       tables_(bindings, values, allocator, publication_),
       messages_(bindings, values, allocator, publication_, log),
-      mmi_(std::make_unique<unreal::MmiSourcePublisher>(bindings, allocator, serial, publication_)) {
+      mmi_(std::make_unique<unreal::MmiSourcePublisher>(bindings, allocator, serial, publication_)),
+      hooks_(host, bindings, discovery_, values, allocator, log) {
     auto error = host_.add_provider(objects_);
     if (!error.ok())
         throw std::runtime_error(error.message);
@@ -46,6 +47,9 @@ EngineServices::EngineServices(host::Host& host, unreal::ReflectionBindings& bin
     if (!error.ok())
         throw std::runtime_error(error.message);
     host_.set_game_services(game_);
+    mmi_->on_published([this](std::string_view asset, std::span<const std::uint32_t> records) {
+        published_records(asset, records);
+    });
 
     discovery_.watch_target(internationalization);
     publication_.set_language_source([this] { return current_language(); });
@@ -192,6 +196,238 @@ void EngineServices::admit_clients() {
                               : "Initial definition frontier pending; source callbacks recheck it");
     publication_.admit();
 }
+void EngineServices::enable_unit_caps() {
+    if (unit_caps_)
+        return;
+    auto provider = std::make_shared<game::UnitCapProvider>();
+    if (const auto error = host_.add_provider(provider); !error.ok())
+        throw std::runtime_error(error.message);
+    unit_caps_ = std::move(provider);
+    unit_caps_ptr_.store(unit_caps_.get(), std::memory_order_release);
+    host_.add_callback_point(std::string(game::UnitCapProvider::point), false);
+    publication_.log("INFO", "Unit cap rules and callbacks available (smtvv.unit_cap)");
+}
+void EngineServices::enable_capacities(std::span<const game::CapacitySites> bindings,
+                                       game::code_sites::Replace replace) {
+    if (capacities_)
+        return;
+    auto state = std::make_unique<Capacities>();
+    state->replace = std::move(replace);
+    for (const auto& binding : bindings) {
+        state->bound.push_back({binding, binding.capacity->constant.original});
+        publication_.log("INFO", std::string(binding.capacity->constant.name) + " follows " +
+                                     std::string(binding.capacity->asset) + " table " +
+                                     std::to_string(binding.capacity->table) + " (" +
+                                     std::to_string(binding.sites.size()) + " code sites)");
+    }
+    capacities_ = std::move(state);
+    capacities_ptr_.store(capacities_.get(), std::memory_order_release);
+}
+
+void EngineServices::published_records(std::string_view asset, std::span<const std::uint32_t> records) noexcept {
+    try {
+        auto* state = capacities_ptr_.load(std::memory_order_acquire);
+        for (const auto* capacity : game::capacities) {
+            if (asset != capacity->asset || capacity->table >= records.size())
+                continue;
+            const auto& constant = capacity->constant;
+            const auto count = records[capacity->table];
+            Capacities::Bound* bound{};
+            if (state)
+                for (auto& candidate : state->bound)
+                    if (candidate.binding.capacity == capacity)
+                        bound = &candidate;
+            if (!bound) {
+                if (count != constant.original && capacity_missing_logged_.insert(capacity).second)
+                    publication_.log("ERROR", std::string(asset) + " table " + std::to_string(capacity->table) +
+                                                  " has " + std::to_string(count) + " records, but this build "
+                                                  "cannot change the game's " + std::string(constant.name) +
+                                                  "; it stays " + std::to_string(constant.original));
+                continue;
+            }
+            if (bound->uncertain || count == bound->value)
+                continue;
+            const auto result =
+                game::code_sites::change(constant, bound->binding.sites, bound->value, count, state->replace);
+            if (result.changed) {
+                publication_.log("INFO", std::string(constant.name) + " " + std::to_string(bound->value) + " -> " +
+                                             std::to_string(count) + " (table " +
+                                             std::to_string(capacity->table) + " records)");
+                bound->value = count;
+                continue;
+            }
+            bound->uncertain = result.uncertain;
+            publication_.log("ERROR", std::string(constant.name) + " stays " + std::to_string(bound->value) +
+                                          " (table has " + std::to_string(count) + " records): " + result.message +
+                                          (result.uncertain ? "; its changes stop" : ""));
+        }
+    } catch (...) {
+        publication_.log("ERROR", "Game constant change failed");
+    }
+}
+namespace {
+
+class UnitCapFrame final : public host::CallbackFrame {
+public:
+    UnitCapFrame(game::UnitCapProvider::Inputs& inputs, std::span<const std::int32_t> skills, game::Facts& facts)
+        : inputs_(inputs), skills_(skills), facts_(facts) {}
+    core::Result<core::Value> get(std::string_view name) const override {
+        if (auto* field = input(name))
+            return core::Value::signed_integer(*field);
+        if (name == "passive_hp_percent" || name == "passive_mp_percent") {
+            if (!passive_)
+                passive_ = game::passive_percent(facts_, skills_);
+            return core::Value::signed_integer(name == "passive_hp_percent" ? passive_->hp : passive_->mp);
+        }
+        return core::make_error(core::ErrorCode::NotFound, unknown(name));
+    }
+    core::Error check(std::string_view name, const core::Value& value) const override {
+        if (!input(name))
+            return core::make_error(core::ErrorCode::NotFound, unknown(name));
+        if (value.kind() == core::ValueKind::SignedInteger)
+            return {};
+        if (value.kind() != core::ValueKind::UnsignedInteger)
+            return core::make_error(core::ErrorCode::TypeMismatch, std::string(name) + " takes a whole number");
+        return value.as_unsigned() <= INT64_MAX
+                   ? core::Error{}
+                   : core::make_error(core::ErrorCode::OutOfRange, std::string(name) + " is an int64");
+    }
+    core::Error set(std::string_view name, const core::Value& value) override {
+        if (auto error = check(name, value); !error.ok())
+            return error;
+        *input(name) = value.kind() == core::ValueKind::SignedInteger ? value.as_signed()
+                                                                       : static_cast<std::int64_t>(value.as_unsigned());
+        return {};
+    }
+
+private:
+    game::UnitCapProvider::Inputs& inputs_;
+    std::span<const std::int32_t> skills_;
+    game::Facts& facts_;
+    mutable std::optional<game::PassivePercent> passive_;
+    std::int64_t* input(std::string_view name) const {
+        return name == "hp_amount"    ? &inputs_.hp_amount
+               : name == "hp_percent" ? &inputs_.hp_percent
+               : name == "mp_amount"  ? &inputs_.mp_amount
+               : name == "mp_percent" ? &inputs_.mp_percent
+                                      : nullptr;
+    }
+    static std::string unknown(std::string_view name) {
+        return "smtvv.unit_cap has no " + std::string(name) +
+               " (hp_amount, hp_percent, mp_amount, mp_percent, passive_hp_percent, passive_mp_percent)";
+    }
+};
+}
+
+std::optional<game::UnitCapProvider::Caps> EngineServices::party_caps(bool game_big_cap,
+                                                                      std::span<const std::int32_t> skills,
+                                                                      game::Facts& facts) {
+    const auto* provider = unit_caps_ptr_.load(std::memory_order_acquire);
+    if (game_big_cap || !provider)
+        return std::nullopt;
+    auto inputs = provider->rules()->inputs();
+    if (bindings_.on_game_thread()) {
+        const platform::ReadScope pass(platform::ReadScope::Kind::Pass);
+        UnitCapFrame frame(inputs, skills, facts);
+        host_.dispatch(game::UnitCapProvider::point, {}, &frame);
+    }
+    if (inputs.empty())
+        return std::nullopt;
+    return game::UnitCapProvider::caps(inputs);
+}
+namespace {
+
+class StatItemFrame final : public host::CallbackFrame {
+public:
+    StatItemFrame(game::StatItemLimit::Unit unit, std::int32_t demon, game::StatItemLimit::Limits& limits)
+        : unit_(unit), demon_(demon), limits_(limits) {}
+    core::Result<core::Value> get(std::string_view name) const override {
+        if (name == "unit")
+            return core::Value::string(unit_ == game::StatItemLimit::Unit::Nahobino ? "nahobino" : "demon");
+        if (name == "demon" && unit_ == game::StatItemLimit::Unit::Demon)
+            return core::Value::signed_integer(demon_);
+        if (const auto* limit = field(name))
+            return core::Value::signed_integer(*limit);
+        return core::make_error(core::ErrorCode::NotFound, unknown(name));
+    }
+    core::Error check(std::string_view name, const core::Value& value) const override {
+        if (!field(name))
+            return core::make_error(core::ErrorCode::NotFound, unknown(name));
+        const auto& constant = name == "hp_limit" ? game::StatItemLimit::hp : game::StatItemLimit::mp;
+        const auto kind = value.kind();
+        if (kind != core::ValueKind::SignedInteger && kind != core::ValueKind::UnsignedInteger)
+            return core::make_error(core::ErrorCode::TypeMismatch, std::string(name) + " takes a whole number");
+        const bool in_range = kind == core::ValueKind::SignedInteger
+                                  ? value.as_signed() >= constant.minimum && value.as_signed() <= constant.maximum
+                                  : value.as_unsigned() <= constant.maximum;
+        return in_range ? core::Error{}
+                        : core::make_error(core::ErrorCode::OutOfRange,
+                                           std::string(name) + " is " + std::to_string(constant.minimum) + " to " +
+                                               std::to_string(constant.maximum) +
+                                               " (the game's signed 32-bit compare)");
+    }
+    core::Error set(std::string_view name, const core::Value& value) override {
+        if (auto error = check(name, value); !error.ok())
+            return error;
+        *field(name) = static_cast<std::uint32_t>(
+            value.kind() == core::ValueKind::SignedInteger ? value.as_signed() : value.as_unsigned());
+        return {};
+    }
+
+private:
+    game::StatItemLimit::Unit unit_;
+    std::int32_t demon_;
+    game::StatItemLimit::Limits& limits_;
+    std::uint32_t* field(std::string_view name) const {
+        return name == "hp_limit" ? &limits_.hp : name == "mp_limit" ? &limits_.mp : nullptr;
+    }
+    static std::string unknown(std::string_view name) {
+        return "smtvv.stat_item_limit has no " + std::string(name) + " (unit, demon, hp_limit, mp_limit)";
+    }
+};
+}
+
+void EngineServices::enable_stat_item_limits() {
+    host_.add_callback_point(std::string(game::StatItemLimit::point), false);
+    host_.set_service(std::string(game::StatItemLimit::point), true);
+    publication_.log("INFO", "Stat item limit callbacks available (smtvv.stat_item_limit)");
+}
+game::StatItemLimit::Limits EngineServices::stat_item_limits(game::StatItemLimit::Unit unit, std::int32_t demon) {
+    game::StatItemLimit::Limits limits;
+    if (bindings_.on_game_thread()) {
+        const platform::ReadScope pass(platform::ReadScope::Kind::Pass);
+        StatItemFrame frame(unit, demon, limits);
+        host_.dispatch(game::StatItemLimit::point, {}, &frame);
+    }
+    return limits;
+}
+void EngineServices::report_unit_caps() {
+    if (!unit_caps_ || unit_caps_->generation() == unit_cap_generation_)
+        return;
+    unit_cap_generation_ = unit_caps_->generation();
+    const auto rules = unit_caps_->rules();
+    std::int64_t most[2]{}, percent[2]{};
+    std::size_t count[2]{};
+    for (const auto& contribution : rules->contributions()) {
+        const auto i = contribution.stat == "hp" ? 0 : 1;
+        ++count[i];
+        most[i] += std::max<std::int64_t>(contribution.amount, 0);
+        percent[i] += std::max<std::int64_t>(contribution.percent, 0);
+    }
+    std::string line = "Unit cap rules:";
+    bool beyond{};
+    for (int i = 0; i < 2; ++i) {
+        const auto highest = (game::UnitCapProvider::party_cap + most[i]) * (100 + percent[i]) / 100;
+        line += std::string(i ? "; mp " : " hp ") + std::to_string(count[i]) + " contributions, cap " +
+                std::to_string(game::UnitCapProvider::party_cap) + " up to " +
+                std::to_string(std::min<std::int64_t>(highest, game::UnitCapProvider::game_maximum));
+        beyond = beyond || highest > game::UnitCapProvider::game_maximum;
+        if (highest > game::UnitCapProvider::game_maximum)
+            line += " (all together would reach " + std::to_string(highest) + "; the game stops at " +
+                    std::to_string(game::UnitCapProvider::game_maximum) + ")";
+    }
+    publication_.log(beyond ? "WARN" : "INFO", line);
+}
 bool EngineServices::clients_admitted() const noexcept {
     return publication_.ready();
 }
@@ -218,6 +454,8 @@ void EngineServices::mark_ready() {
                     ? "Backend publication operations certified"
                     : "Backend publication certification incomplete; affected operations unavailable");
         publication_support_ = support;
+        if (!ready_)
+            hooks_.enable();
         host_.set_runtime_ready(true);
         ready_ = true;
     }
@@ -273,6 +511,7 @@ void EngineServices::tick(std::chrono::steady_clock::time_point deadline,
             discovery_.watch_target(path);
     refresh_package_folders();
     register_localized_packages();
+    hooks_.tick(std::chrono::steady_clock::now());
     phase(Targets);
     {
         BoundaryScope scope(boundary_active_);
@@ -295,6 +534,7 @@ void EngineServices::tick(std::chrono::steady_clock::time_point deadline,
         phase(Executor);
     }
     drain_loaded_objects(std::chrono::steady_clock::now() + std::chrono::milliseconds(50));
+    report_unit_caps();
     phase(Drain);
     phase_us[Total] = static_cast<std::uint64_t>(std::max<std::int64_t>(
         0, std::chrono::duration_cast<std::chrono::microseconds>(mark - started).count()));

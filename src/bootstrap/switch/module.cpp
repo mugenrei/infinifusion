@@ -301,6 +301,46 @@ extern "C" __attribute__((visibility("default"))) void infinifusion_switch_init(
             hooks_installed = hooks_installed && hook.installed;
         }
         infinifusion::runtime::switch_runtime::set_api_hooks_ready(hooks_installed);
+
+        const auto unit_cap_hook = infinifusion::runtime::switch_runtime::install_unit_cap_hook(main_base);
+        {
+            Line line;
+            line.text("INFINIFUSION_SWITCH hook=unit_cap result=");
+            line.hex(unit_cap_hook.result);
+            line.text(unit_cap_hook.installed ? " installed=true\n" : " installed=false\n");
+            line.send();
+        }
+        if (!unit_cap_hook.alias_unmapped || (!unit_cap_hook.installed && !unit_cap_hook.restored_on_failure)) {
+            log("INFINIFUSION_SWITCH fatal: uncertain executable patch cleanup\n");
+            svcBreak(BreakReason_Assert, 0, 0);
+            for (;;)
+                asm volatile("yield" ::: "memory");
+        }
+        infinifusion::runtime::switch_runtime::set_unit_cap_ready(unit_cap_hook.installed);
+
+        const infinifusion::platform::switch_runtime::CodePatch body_hooks[]{
+            infinifusion::runtime::switch_runtime::install_script_body_hook(main_base),
+            infinifusion::runtime::switch_runtime::install_process_internal_hook(main_base)};
+        const char* body_labels[]{"script_body", "process_internal"};
+        bool bodies_installed = true;
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& hook = body_hooks[i];
+            Line line;
+            line.text("INFINIFUSION_SWITCH hook=");
+            line.text(body_labels[i]);
+            line.text(" result=");
+            line.hex(hook.result);
+            line.text(hook.installed ? " installed=true\n" : " installed=false\n");
+            line.send();
+            if (!hook.alias_unmapped || (!hook.installed && !hook.restored_on_failure)) {
+                log("INFINIFUSION_SWITCH fatal: uncertain executable patch cleanup\n");
+                svcBreak(BreakReason_Assert, 0, 0);
+                for (;;)
+                    asm volatile("yield" ::: "memory");
+            }
+            bodies_installed = bodies_installed && hook.installed;
+        }
+        infinifusion::runtime::switch_runtime::set_script_bodies_ready(bodies_installed);
         infinifusion_switch_boot_diagnostics.stage = 4;
     }
 }

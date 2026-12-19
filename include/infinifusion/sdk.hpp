@@ -94,13 +94,12 @@ struct CompiledTbcr {
     CompiledTbcr& operator=(CompiledTbcr&&) noexcept = default;
 };
 
-inline uint32_t copy_read(const IF_Api* api, IF_Owner owner, IF_Request request, ReadValue& output) {
-    if (!api || !api->copy_read)
-        return IF_INVALID_ARGUMENT;
+template <typename Copy>
+inline uint32_t copy_value(Copy copy, ReadValue& output) {
     ReadValue copied;
     for (;;) {
         IF_ReadResult metadata{sizeof(IF_ReadResult)};
-        const auto queried = api->copy_read(owner, request, &metadata, nullptr);
+        const auto queried = copy(&metadata, nullptr);
         if (queried != IF_OK && queried != IF_LIMIT_EXCEEDED)
             return queried;
         if (queried == IF_LIMIT_EXCEEDED && !metadata.payload_size)
@@ -114,7 +113,7 @@ inline uint32_t copy_read(const IF_Api* api, IF_Owner owner, IF_Request request,
             return IF_OK;
         }
         IF_CopyBuffer buffer{copied.payload.data(), metadata.payload_size};
-        const auto result = api->copy_read(owner, request, &metadata, &buffer);
+        const auto result = copy(&metadata, &buffer);
         if (result == IF_LIMIT_EXCEEDED)
             continue;
         if (result != IF_OK)
@@ -126,6 +125,22 @@ inline uint32_t copy_read(const IF_Api* api, IF_Owner owner, IF_Request request,
         output = std::move(copied);
         return IF_OK;
     }
+}
+
+inline uint32_t copy_read(const IF_Api* api, IF_Owner owner, IF_Request request, ReadValue& output) {
+    if (!api || !api->copy_read)
+        return IF_INVALID_ARGUMENT;
+    return copy_value([&](IF_ReadResult* metadata, const IF_CopyBuffer* buffer) {
+        return api->copy_read(owner, request, metadata, buffer);
+    }, output);
+}
+
+inline uint32_t context_get(const IF_Api* api, IF_Context context, std::string_view name, ReadValue& output) {
+    if (!api || !api->context_get)
+        return IF_INVALID_ARGUMENT;
+    return copy_value([&](IF_ReadResult* metadata, const IF_CopyBuffer* buffer) {
+        return api->context_get(context, text(name), metadata, buffer);
+    }, output);
 }
 
 inline uint32_t get_property(const IF_Api* api, IF_Owner owner, IF_Property property, PropertyValue& output) {

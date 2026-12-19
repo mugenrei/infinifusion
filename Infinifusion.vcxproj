@@ -64,7 +64,7 @@
       <PreprocessorDefinitions>_DEBUG;WIN32;_WINDOWS;_USRDLL;INFINIFUSION_NATIVE_API=1;NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;$(ProjectDir)third_party\lua;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ExceptionHandling>Async</ExceptionHandling>
       <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
@@ -93,7 +93,7 @@
       <PreprocessorDefinitions>NDEBUG;WIN32;_WINDOWS;_USRDLL;INFINIFUSION_NATIVE_API=1;NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;$(ProjectDir)third_party\lua;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ExceptionHandling>Async</ExceptionHandling>
       <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
@@ -117,10 +117,38 @@
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="third_party\lua\lapi.h" />
+    <ClInclude Include="third_party\lua\lauxlib.h" />
+    <ClInclude Include="third_party\lua\lcode.h" />
+    <ClInclude Include="third_party\lua\lctype.h" />
+    <ClInclude Include="third_party\lua\ldebug.h" />
+    <ClInclude Include="third_party\lua\ldo.h" />
+    <ClInclude Include="third_party\lua\lfunc.h" />
+    <ClInclude Include="third_party\lua\lgc.h" />
+    <ClInclude Include="third_party\lua\ljumptab.h" />
+    <ClInclude Include="third_party\lua\llex.h" />
+    <ClInclude Include="third_party\lua\llimits.h" />
+    <ClInclude Include="third_party\lua\lmem.h" />
+    <ClInclude Include="third_party\lua\lobject.h" />
+    <ClInclude Include="third_party\lua\lopcodes.h" />
+    <ClInclude Include="third_party\lua\lopnames.h" />
+    <ClInclude Include="third_party\lua\lparser.h" />
+    <ClInclude Include="third_party\lua\lprefix.h" />
+    <ClInclude Include="third_party\lua\lstate.h" />
+    <ClInclude Include="third_party\lua\lstring.h" />
+    <ClInclude Include="third_party\lua\ltable.h" />
+    <ClInclude Include="third_party\lua\ltm.h" />
+    <ClInclude Include="third_party\lua\lua.h" />
+    <ClInclude Include="third_party\lua\luaconf.h" />
+    <ClInclude Include="third_party\lua\lualib.h" />
+    <ClInclude Include="third_party\lua\lundump.h" />
+    <ClInclude Include="third_party\lua\lvm.h" />
+    <ClInclude Include="third_party\lua\lzio.h" />
     <ClInclude Include="include\infinifusion\api.h" />
     <ClInclude Include="include\infinifusion\sdk.hpp" />
     <ClInclude Include="src\adapters\json\json_mods.hpp" />
     <ClInclude Include="src\adapters\json\property_values.hpp" />
+    <ClInclude Include="src\adapters\lua\lua_mod.hpp" />
     <ClInclude Include="src\bootstrap\startup.hpp" />
     <ClInclude Include="src\core\engine.hpp" />
     <ClInclude Include="src\core\provider.hpp" />
@@ -133,9 +161,14 @@
     <ClInclude Include="src\formats\tbcr.hpp" />
     <ClInclude Include="src\formats\tbcr_schema.hpp" />
     <ClInclude Include="src\formats\text_languages.hpp" />
+    <ClInclude Include="src\game\constants.hpp" />
+    <ClInclude Include="src\game\facts.hpp" />
+    <ClInclude Include="src\game\stat_items.hpp" />
+    <ClInclude Include="src\game\unit_cap.hpp" />
     <ClInclude Include="src\host\api_host.hpp" />
     <ClInclude Include="src\host\client_session.hpp" />
     <ClInclude Include="src\host\game_services.hpp" />
+    <ClInclude Include="src\host\lua_client.hpp" />
     <ClInclude Include="src\host\object_search.hpp" />
     <ClInclude Include="src\host\tbcr_service.hpp" />
     <ClInclude Include="src\platform\filesystem.hpp" />
@@ -147,6 +180,7 @@
     <ClInclude Include="src\runtime\shared\client_settings.hpp" />
     <ClInclude Include="src\runtime\shared\engine_services.hpp" />
     <ClInclude Include="src\runtime\shared\runtime.hpp" />
+    <ClInclude Include="src\runtime\shared\script_calls.hpp" />
     <ClInclude Include="src\runtime\windows\build_descriptor.hpp" />
     <ClInclude Include="src\runtime\windows\engine_bindings.hpp" />
     <ClInclude Include="src\unreal\blueprint_creation_trampoline.hpp" />
@@ -156,6 +190,7 @@
     <ClInclude Include="src\unreal\engine_text.hpp" />
     <ClInclude Include="src\unreal\engine_types.hpp" />
     <ClInclude Include="src\unreal\function_dispatch.hpp" />
+    <ClInclude Include="src\unreal\function_hooks.hpp" />
     <ClInclude Include="src\unreal\game_services.hpp" />
     <ClInclude Include="src\unreal\managed_value_bridge.hpp" />
     <ClInclude Include="src\unreal\message_definition_provider.hpp" />
@@ -171,6 +206,7 @@
     <ClInclude Include="src\unreal\property_layout.hpp" />
     <ClInclude Include="src\unreal\property_numeric.hpp" />
     <ClInclude Include="src\unreal\property_path.hpp" />
+    <ClInclude Include="src\unreal\property_scalar.hpp" />
     <ClInclude Include="src\unreal\property_text.hpp" />
     <ClInclude Include="src\unreal\publication_context.hpp" />
     <ClInclude Include="src\unreal\reflected_name.hpp" />
@@ -182,8 +218,105 @@
     <ClInclude Include="src\unreal\value_operations.hpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="third_party\lua\lapi.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lauxlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lbaselib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lcode.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lcorolib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lctype.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldblib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldebug.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldo.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldump.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lfunc.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lgc.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\linit.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\liolib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\llex.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lmathlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lmem.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\loadlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lobject.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lopcodes.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\loslib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lparser.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstate.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstring.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstrlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltable.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltablib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltm.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lundump.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lutf8lib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lvm.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lzio.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
     <ClCompile Include="src\adapters\json\json_mods.cpp" />
     <ClCompile Include="src\adapters\json\property_values.cpp" />
+    <ClCompile Include="src\adapters\lua\lua_mod.cpp" />
     <ClCompile Include="src\bootstrap\proxy.cpp" />
     <ClCompile Include="src\core\engine.cpp" />
     <ClCompile Include="src\core\provider.cpp" />
@@ -195,8 +328,11 @@
     <ClCompile Include="src\formats\tbcr.cpp" />
     <ClCompile Include="src\formats\tbcr_schema.cpp" />
     <ClCompile Include="src\formats\text_languages.cpp" />
+    <ClCompile Include="src\game\constants.cpp" />
+    <ClCompile Include="src\game\unit_cap.cpp" />
     <ClCompile Include="src\host\api_host.cpp" />
     <ClCompile Include="src\host\client_session.cpp" />
+    <ClCompile Include="src\host\lua_client.cpp" />
     <ClCompile Include="src\host\tbcr_service.cpp" />
     <ClCompile Include="src\platform\memory.cpp" />
     <ClCompile Include="src\platform\windows\memory.cpp" />
@@ -210,6 +346,7 @@
     <ClCompile Include="src\runtime\windows\runtime.cpp" />
     <ClCompile Include="src\runtime\windows\value_operations.cpp" />
     <ClCompile Include="src\unreal\engine_text.cpp" />
+    <ClCompile Include="src\unreal\function_hooks.cpp" />
     <ClCompile Include="src\unreal\game_services.cpp" />
     <ClCompile Include="src\unreal\managed_value_bridge.cpp" />
     <ClCompile Include="src\unreal\message_definition_provider.cpp" />
@@ -223,6 +360,7 @@
     <ClCompile Include="src\unreal\property_chain.cpp" />
     <ClCompile Include="src\unreal\property_import.cpp" />
     <ClCompile Include="src\unreal\property_path.cpp" />
+    <ClCompile Include="src\unreal\property_scalar.cpp" />
     <ClCompile Include="src\unreal\property_text.cpp" />
     <ClCompile Include="src\unreal\publication_context.cpp" />
     <ClCompile Include="src\unreal\sparse_containers.cpp" />
@@ -237,8 +375,12 @@
     <None Include="src\runtime\windows\api_runtime.inc" />
     <None Include="src\runtime\windows\asset_load_hook.inc" />
     <None Include="src\runtime\windows\blueprint_template_boundary.inc" />
+    <None Include="src\runtime\windows\code_sites.inc" />
     <None Include="src\runtime\windows\native_entry_hook.inc" />
-    <None Include="src\runtime\windows\tbcr_trace.inc" />
+    <None Include="src\runtime\windows\script_body_hook.inc" />
+    <None Include="src\runtime\windows\stat_item_hook.inc" />
+    <None Include="src\runtime\windows\unit_cap_hook.inc" />
+    <None Include="src\runtime\windows\unite_parser_hook.inc" />
     <None Include="config\infinifusion.ini" />
     <None Include="ACKNOWLEDGEMENTS.md" />
     <None Include="INSTALL-SWITCH.md" />
@@ -255,7 +397,10 @@
     <None Include="docs\assets\cameras\TalkCameraOffsetTable.md" />
     <None Include="docs\assets\demons\DevilAssetTable.md" />
     <None Include="docs\assets\demons\DevilMsgTable.md" />
+    <None Include="docs\assets\demons\DevilUIGraphicsTable.md" />
     <None Include="docs\assets\demons\EventUnitePosition.md" />
+    <None Include="docs\assets\demons\NKMBaseTable.md" />
+    <None Include="docs\assets\fusion\UniteTable.md" />
     <None Include="docs\assets\garden\GardenDevilParamTable.md" />
     <None Include="docs\assets\garden\GardenDevilSpeechTypeMsgTable.md" />
     <None Include="docs\assets\garden\GardenDevilUniqueMsgTable.md" />
@@ -263,6 +408,7 @@
     <None Include="docs\assets\garden\Garden_DevilTalkAreaSizeTable.md" />
     <None Include="docs\assets\localization\CharacterName.md" />
     <None Include="docs\assets\localization\DevilProfile.md" />
+    <None Include="docs\assets\skills\SkillData.md" />
     <None Include="docs\cases\freecam.md" />
     <None Include="docs\cases\new-demon.md" />
     <None Include="docs\cases\rename-a-demon.md" />
@@ -271,11 +417,20 @@
     <None Include="docs\concepts\blueprint-properties.md" />
     <None Include="docs\concepts\data-tables.md" />
     <None Include="docs\concepts\languages.md" />
+    <None Include="docs\concepts\lua-scripts.md" />
     <None Include="docs\concepts\manifest.md" />
     <None Include="docs\concepts\new-entries.md" />
     <None Include="docs\concepts\script-messages.md" />
     <None Include="docs\concepts\tbcr-records.md" />
     <None Include="docs\getting-started.md" />
+    <None Include="docs\ids\README.md" />
+    <None Include="docs\ids\demons.md" />
+    <None Include="docs\ids\elements.md" />
+    <None Include="docs\ids\items.md" />
+    <None Include="docs\ids\races.md" />
+    <None Include="docs\ids\skills.md" />
+    <None Include="docs\ids\special-fusions.md" />
+    <None Include="docs\ids\talk-types.md" />
     <None Include="docs\troubleshooting.md" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

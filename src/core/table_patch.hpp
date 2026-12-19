@@ -18,6 +18,7 @@ public:
         std::vector<std::string> guards;
     };
     std::string_view id() const noexcept override { return id_; }
+    bool logical_definition() const noexcept override { return true; }
     Result<Region> bind(const ResourceLocator&, const PropertyPath&) override;
     Error validate(const Region&) override;
     Result<EncodedValue> prepare(const Region&, const Value&) override;

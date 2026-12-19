@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(infinifusion_switch VERSION 1.0.0 LANGUAGES C CXX ASM)
+project(infinifusion_switch VERSION 1.1.0 LANGUAGES C CXX ASM)
 
 if(NOT NINTENDO_SWITCH OR NOT NX_ELF2NSO_EXE)
     message(FATAL_ERROR "Configure with devkitPro's cmake/Switch.cmake toolchain")
@@ -11,9 +11,47 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 include_directories(${ROOT}/src ${ROOT}/include)
 include_directories(SYSTEM ${NX_ROOT}/include)
 
+add_library(lua STATIC
+    ${ROOT}/third_party/lua/lapi.c
+    ${ROOT}/third_party/lua/lauxlib.c
+    ${ROOT}/third_party/lua/lbaselib.c
+    ${ROOT}/third_party/lua/lcode.c
+    ${ROOT}/third_party/lua/lcorolib.c
+    ${ROOT}/third_party/lua/lctype.c
+    ${ROOT}/third_party/lua/ldblib.c
+    ${ROOT}/third_party/lua/ldebug.c
+    ${ROOT}/third_party/lua/ldo.c
+    ${ROOT}/third_party/lua/ldump.c
+    ${ROOT}/third_party/lua/lfunc.c
+    ${ROOT}/third_party/lua/lgc.c
+    ${ROOT}/third_party/lua/linit.c
+    ${ROOT}/third_party/lua/liolib.c
+    ${ROOT}/third_party/lua/llex.c
+    ${ROOT}/third_party/lua/lmathlib.c
+    ${ROOT}/third_party/lua/lmem.c
+    ${ROOT}/third_party/lua/loadlib.c
+    ${ROOT}/third_party/lua/lobject.c
+    ${ROOT}/third_party/lua/lopcodes.c
+    ${ROOT}/third_party/lua/loslib.c
+    ${ROOT}/third_party/lua/lparser.c
+    ${ROOT}/third_party/lua/lstate.c
+    ${ROOT}/third_party/lua/lstring.c
+    ${ROOT}/third_party/lua/lstrlib.c
+    ${ROOT}/third_party/lua/ltable.c
+    ${ROOT}/third_party/lua/ltablib.c
+    ${ROOT}/third_party/lua/ltm.c
+    ${ROOT}/third_party/lua/lundump.c
+    ${ROOT}/third_party/lua/lutf8lib.c
+    ${ROOT}/third_party/lua/lvm.c
+    ${ROOT}/third_party/lua/lzio.c
+)
+set_target_properties(lua PROPERTIES C_STANDARD 99)
+target_include_directories(lua PUBLIC ${ROOT}/third_party/lua)
+
 add_library(services STATIC
     ${ROOT}/src/adapters/json/json_mods.cpp
     ${ROOT}/src/adapters/json/property_values.cpp
+    ${ROOT}/src/adapters/lua/lua_mod.cpp
     ${ROOT}/src/core/engine.cpp
     ${ROOT}/src/core/provider.cpp
     ${ROOT}/src/core/table_patch.cpp
@@ -24,8 +62,11 @@ add_library(services STATIC
     ${ROOT}/src/formats/tbcr.cpp
     ${ROOT}/src/formats/tbcr_schema.cpp
     ${ROOT}/src/formats/text_languages.cpp
+    ${ROOT}/src/game/constants.cpp
+    ${ROOT}/src/game/unit_cap.cpp
     ${ROOT}/src/host/api_host.cpp
     ${ROOT}/src/host/client_session.cpp
+    ${ROOT}/src/host/lua_client.cpp
     ${ROOT}/src/host/tbcr_service.cpp
     ${ROOT}/src/platform/memory.cpp
     ${ROOT}/src/platform/switch/memory.cpp
@@ -38,6 +79,7 @@ add_library(services STATIC
     ${ROOT}/src/runtime/switch/object_serial.cpp
     ${ROOT}/src/runtime/switch/value_operations.cpp
     ${ROOT}/src/unreal/engine_text.cpp
+    ${ROOT}/src/unreal/function_hooks.cpp
     ${ROOT}/src/unreal/game_services.cpp
     ${ROOT}/src/unreal/managed_value_bridge.cpp
     ${ROOT}/src/unreal/message_definition_provider.cpp
@@ -51,11 +93,15 @@ add_library(services STATIC
     ${ROOT}/src/unreal/property_chain.cpp
     ${ROOT}/src/unreal/property_import.cpp
     ${ROOT}/src/unreal/property_path.cpp
+    ${ROOT}/src/unreal/property_scalar.cpp
     ${ROOT}/src/unreal/property_text.cpp
     ${ROOT}/src/unreal/publication_context.cpp
     ${ROOT}/src/unreal/sparse_containers.cpp
     ${ROOT}/src/unreal/table_definition_provider.cpp
 )
+target_link_libraries(services PUBLIC lua)
+# devkitA64's C limits.h leaves out LLONG_MAX in C++; Lua's headers need it.
+set_source_files_properties(${ROOT}/src/adapters/lua/lua_mod.cpp PROPERTIES COMPILE_OPTIONS "-include;climits")
 
 add_library(module_early OBJECT
     ${ROOT}/src/bootstrap/switch/module.cpp
@@ -98,10 +144,10 @@ add_custom_command(OUTPUT subsdk9
         -Wl,--no-undefined -Wl,--gc-sections -Wl,-Bsymbolic
         -Wl,--version-script,${LAYOUT}/module.exports
         $<TARGET_OBJECTS:module_early> $<TARGET_OBJECTS:module_late> $<TARGET_OBJECTS:module_asm>
-        -Wl,--start-group $<TARGET_FILE:services> -Wl,--end-group
+        -Wl,--start-group $<TARGET_FILE:services> $<TARGET_FILE:lua> -Wl,--end-group
         -Wl,--start-group -lstdc++ -lsysbase -lc -lm -lgcc -Wl,--end-group -o subsdk9.elf
     COMMAND ${NX_ELF2NSO_EXE} subsdk9.elf subsdk9
-    DEPENDS services module_early module_late module_asm
+    DEPENDS services lua module_early module_late module_asm
         $<TARGET_OBJECTS:module_early> $<TARGET_OBJECTS:module_late> $<TARGET_OBJECTS:module_asm>
         ${LAYOUT}/module.ld ${LAYOUT}/module.exports
     COMMAND_EXPAND_LISTS VERBATIM)

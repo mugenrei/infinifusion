@@ -49,18 +49,10 @@ public:
             return true;
         if (trampoline_)
             return false;
-        const auto code = infinifusion::unreal::blueprint_template_trampoline(
-            runtime_.image_base + build::Diagnostics::BlueprintTemplate::resume_rva);
-        trampoline_ = VirtualAlloc(nullptr, code.size(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        trampoline_ = executable_copy(infinifusion::unreal::blueprint_template_trampoline(
+            runtime_.image_base + build::Diagnostics::BlueprintTemplate::resume_rva));
         if (!trampoline_)
             return false;
-        std::copy(code.begin(), code.end(), static_cast<std::uint8_t*>(trampoline_));
-        DWORD protection{};
-        if (!VirtualProtect(trampoline_, code.size(), PAGE_EXECUTE_READ, &protection) ||
-            !FlushInstructionCache(GetCurrentProcess(), trampoline_, code.size())) {
-            discard_unexposed();
-            return false;
-        }
         original_ = reinterpret_cast<Original>(trampoline_);
         try {
             hook_ = std::make_unique<CertifiedEntryHook>(

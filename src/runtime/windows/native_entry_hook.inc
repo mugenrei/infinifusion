@@ -1,3 +1,34 @@
+void emit_absolute_jump(std::uint8_t* destination, const void* target) {
+    constexpr std::uint8_t jump[6]{0xFF, 0x25, 0, 0, 0, 0};
+    std::memcpy(destination, jump, sizeof(jump));
+    const auto address = reinterpret_cast<std::uintptr_t>(target);
+    std::memcpy(destination + 6, &address, sizeof(address));
+}
+
+void* executable_copy(std::span<const std::uint8_t> code) noexcept {
+    auto* memory = VirtualAlloc(nullptr, code.size(), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!memory)
+        return nullptr;
+    std::memcpy(memory, code.data(), code.size());
+    DWORD protection{};
+    if (!VirtualProtect(memory, code.size(), PAGE_EXECUTE_READ, &protection) ||
+        !FlushInstructionCache(GetCurrentProcess(), memory, code.size())) {
+        VirtualFree(memory, 0, MEM_RELEASE);
+        return nullptr;
+    }
+    return memory;
+}
+
+void* prologue_trampoline(const Runtime& runtime, std::uintptr_t entry_rva,
+                          std::span<const std::uint8_t> prologue) noexcept {
+    std::array<std::uint8_t, 32 + 14> code{};
+    if (prologue.size() > 32)
+        return nullptr;
+    std::copy(prologue.begin(), prologue.end(), code.begin());
+    emit_absolute_jump(code.data() + prologue.size(), runtime.image_base + entry_rva + prologue.size());
+    return executable_copy(std::span(code).first(prologue.size() + 14));
+}
+
 class CertifiedEntryHook {
     Runtime& runtime_;
     const std::string label_;
@@ -80,7 +111,7 @@ class CertifiedEntryHook {
             return nullptr;
         const auto aligned = next - next % granularity;
 
-        for (std::uintptr_t step = 1; step <= 16384; ++step) {
+        for (std::uintptr_t step = 1; step * granularity <= std::uintptr_t{INT32_MAX} + granularity; ++step) {
             const auto distance = step * granularity;
             for (unsigned side = 0; side < 2; ++side) {
                 if ((!side && aligned < distance) || (side && aligned > UINTPTR_MAX - distance))
@@ -147,9 +178,8 @@ public:
                                  std::to_string(GetLastError()) + " thread=0");
             return false;
         }
-        std::array<std::uint8_t, 14> relay_bytes{0xFF, 0x25, 0, 0, 0, 0};
-        const auto wrapper = reinterpret_cast<std::uintptr_t>(wrapper_);
-        std::memcpy(relay_bytes.data() + 6, &wrapper, 8);
+        std::array<std::uint8_t, 14> relay_bytes{};
+        emit_absolute_jump(relay_bytes.data(), wrapper_);
         DWORD relay_protection{};
         if (!copy_raw(relay_bytes.data(), relay_, relay_bytes.size()) ||
             !VirtualProtect(relay_, relay_bytes.size(), PAGE_EXECUTE_READ, &relay_protection) ||
@@ -180,7 +210,7 @@ public:
             DWORD id{};
             bool paused{};
         };
-        std::array<ThreadHandle, 1024> threads{};
+        std::vector<ThreadHandle> threads;
         std::size_t count{}, terminated{};
         const char* failure = "none";
         DWORD failure_error{}, failure_thread{};
@@ -205,11 +235,6 @@ public:
                 while (ready) {
                     if (thread.th32OwnerProcessID == GetCurrentProcessId() &&
                         thread.th32ThreadID != GetCurrentThreadId()) {
-                        if (count == threads.size()) {
-                            failed("thread-capacity");
-                            ready = false;
-                            break;
-                        }
                         const auto handle = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
                                                            THREAD_QUERY_INFORMATION | SYNCHRONIZE,
                                                        FALSE, thread.th32ThreadID);
@@ -218,7 +243,15 @@ public:
                             ready = false;
                             break;
                         }
-                        threads[count++] = {handle, thread.th32ThreadID, false};
+                        try {
+                            threads.push_back({handle, thread.th32ThreadID, false});
+                        } catch (const std::bad_alloc&) {
+                            CloseHandle(handle);
+                            failed("thread-list-memory");
+                            ready = false;
+                            break;
+                        }
+                        ++count;
                     }
                     if (!Thread32Next(snapshot, &thread)) {
                         const auto error = GetLastError();
@@ -237,6 +270,7 @@ public:
                 break;
             for (std::size_t i = 0; i < count; ++i)
                 CloseHandle(threads[i].handle);
+            threads.clear();
             count = 0;
         }
 

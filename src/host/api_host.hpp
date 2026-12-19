@@ -27,6 +27,15 @@ struct PublicationSupport {
     bool tbcr_update{}, tbcr_append{}, table{}, message{};
 };
 
+class CallbackFrame {
+public:
+    virtual ~CallbackFrame() = default;
+    virtual core::Result<core::Value> get(std::string_view name) const = 0;
+
+    virtual core::Error check(std::string_view name, const core::Value& value) const = 0;
+    virtual core::Error set(std::string_view name, const core::Value& value) = 0;
+};
+
 class Host {
 public:
     Host();
@@ -61,6 +70,15 @@ public:
 
     bool notify_target(std::string_view provider, std::string_view target);
     void fault(std::string message);
+
+    void set_service(std::string id, bool available);
+
+    void add_callback_point(std::string point, bool targeted);
+
+    void dispatch(std::string_view point, std::string_view target, CallbackFrame* frame);
+
+    std::vector<std::string> callback_targets(std::string_view point);
+    std::uint64_t callback_generation() const noexcept;
     IF_Api api() const;
 
     std::vector<core::TbcrPatchProvider::Definition> tbcr_definitions();

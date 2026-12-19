@@ -32,13 +32,19 @@ bool matches_code(std::uintptr_t address, const std::array<std::uint8_t, N>& exp
 
 using ProcessEvent = void(__fastcall*)(void*, void*, void*);
 
+int fault_filter(EXCEPTION_POINTERS* pointers, unreal::DispatchOutcome& outcome) noexcept {
+    outcome.fault_code = pointers->ExceptionRecord->ExceptionCode;
+    outcome.fault_address = reinterpret_cast<std::uintptr_t>(pointers->ExceptionRecord->ExceptionAddress);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 unreal::DispatchOutcome enter(ProcessEvent entry, void* receiver, void* function, void* parameters) noexcept {
+    unreal::DispatchOutcome outcome{true, false};
     __try {
         entry(receiver, function, parameters);
-        return {true, true};
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return {true, false};
+        outcome.returned = true;
+    } __except (fault_filter(GetExceptionInformation(), outcome)) {
     }
+    return outcome;
 }
 
 class FunctionDispatcher final : public unreal::FunctionDispatcher {

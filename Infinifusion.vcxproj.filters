@@ -14,6 +14,9 @@
     <Filter Include="Header Files\API">
       <UniqueIdentifier>{C770F736-2396-4197-A63E-5E24CE0562D7}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Lua">
+      <UniqueIdentifier>{309610F8-E523-5729-A772-D09E5B894017}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Source Files">
       <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
       <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
@@ -24,6 +27,9 @@
     <Filter Include="Source Files\Adapters\JSON">
       <UniqueIdentifier>{54EAE62C-0A33-4EB3-9990-21CE3ED38965}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\Adapters\Lua">
+      <UniqueIdentifier>{B38EE210-2E12-519C-B901-DC00DC918979}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Source Files\Bootstrap">
       <UniqueIdentifier>{36B2B240-E2EF-4F54-BFCE-B5A10A949826}</UniqueIdentifier>
     </Filter>
@@ -32,6 +38,9 @@
     </Filter>
     <Filter Include="Source Files\Formats">
       <UniqueIdentifier>{F358C862-BC81-4B95-81E1-965BE8AA2EC2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\Game">
+      <UniqueIdentifier>{ECE02C20-76C6-5FB8-B287-CEB304F330AA}</UniqueIdentifier>
     </Filter>
     <Filter Include="Source Files\Host">
       <UniqueIdentifier>{09DF6571-0857-4E2F-A08D-981D90A3CF09}</UniqueIdentifier>
@@ -56,6 +65,87 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="third_party\lua\lapi.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lauxlib.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lcode.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lctype.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\ldebug.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\ldo.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lfunc.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lgc.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\ljumptab.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\llex.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\llimits.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lmem.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lobject.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lopcodes.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lopnames.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lparser.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lprefix.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lstate.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lstring.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\ltable.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\ltm.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lua.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\luaconf.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lualib.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lundump.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lvm.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\lua\lzio.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
     <ClInclude Include="include\infinifusion\api.h">
       <Filter>Header Files\API</Filter>
     </ClInclude>
@@ -67,6 +157,9 @@
     </ClInclude>
     <ClInclude Include="src\adapters\json\property_values.hpp">
       <Filter>Source Files\Adapters\JSON</Filter>
+    </ClInclude>
+    <ClInclude Include="src\adapters\lua\lua_mod.hpp">
+      <Filter>Source Files\Adapters\Lua</Filter>
     </ClInclude>
     <ClInclude Include="src\bootstrap\startup.hpp">
       <Filter>Source Files\Bootstrap</Filter>
@@ -104,6 +197,18 @@
     <ClInclude Include="src\formats\text_languages.hpp">
       <Filter>Source Files\Formats</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\constants.hpp">
+      <Filter>Source Files\Game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\facts.hpp">
+      <Filter>Source Files\Game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\stat_items.hpp">
+      <Filter>Source Files\Game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\unit_cap.hpp">
+      <Filter>Source Files\Game</Filter>
+    </ClInclude>
     <ClInclude Include="src\host\api_host.hpp">
       <Filter>Source Files\Host</Filter>
     </ClInclude>
@@ -111,6 +216,9 @@
       <Filter>Source Files\Host</Filter>
     </ClInclude>
     <ClInclude Include="src\host\game_services.hpp">
+      <Filter>Source Files\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="src\host\lua_client.hpp">
       <Filter>Source Files\Host</Filter>
     </ClInclude>
     <ClInclude Include="src\host\object_search.hpp">
@@ -146,6 +254,9 @@
     <ClInclude Include="src\runtime\shared\runtime.hpp">
       <Filter>Source Files\Runtime\Shared</Filter>
     </ClInclude>
+    <ClInclude Include="src\runtime\shared\script_calls.hpp">
+      <Filter>Source Files\Runtime\Shared</Filter>
+    </ClInclude>
     <ClInclude Include="src\runtime\windows\build_descriptor.hpp">
       <Filter>Source Files\Runtime\Windows</Filter>
     </ClInclude>
@@ -171,6 +282,9 @@
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\function_dispatch.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\function_hooks.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\game_services.hpp">
@@ -218,6 +332,9 @@
     <ClInclude Include="src\unreal\property_path.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
+    <ClInclude Include="src\unreal\property_scalar.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
     <ClInclude Include="src\unreal\property_text.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
@@ -247,11 +364,110 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="third_party\lua\lapi.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lauxlib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lbaselib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lcode.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lcorolib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lctype.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldblib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldebug.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldo.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldump.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lfunc.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lgc.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\linit.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\liolib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\llex.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lmathlib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lmem.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\loadlib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lobject.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lopcodes.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\loslib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lparser.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstate.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstring.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstrlib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltable.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltablib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltm.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lundump.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lutf8lib.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lvm.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lzio.c">
+      <Filter>Lua</Filter>
+    </ClCompile>
     <ClCompile Include="src\adapters\json\json_mods.cpp">
       <Filter>Source Files\Adapters\JSON</Filter>
     </ClCompile>
     <ClCompile Include="src\adapters\json\property_values.cpp">
       <Filter>Source Files\Adapters\JSON</Filter>
+    </ClCompile>
+    <ClCompile Include="src\adapters\lua\lua_mod.cpp">
+      <Filter>Source Files\Adapters\Lua</Filter>
     </ClCompile>
     <ClCompile Include="src\bootstrap\proxy.cpp">
       <Filter>Source Files\Bootstrap</Filter>
@@ -286,10 +502,19 @@
     <ClCompile Include="src\formats\text_languages.cpp">
       <Filter>Source Files\Formats</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\constants.cpp">
+      <Filter>Source Files\Game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\unit_cap.cpp">
+      <Filter>Source Files\Game</Filter>
+    </ClCompile>
     <ClCompile Include="src\host\api_host.cpp">
       <Filter>Source Files\Host</Filter>
     </ClCompile>
     <ClCompile Include="src\host\client_session.cpp">
+      <Filter>Source Files\Host</Filter>
+    </ClCompile>
+    <ClCompile Include="src\host\lua_client.cpp">
       <Filter>Source Files\Host</Filter>
     </ClCompile>
     <ClCompile Include="src\host\tbcr_service.cpp">
@@ -331,6 +556,9 @@
     <ClCompile Include="src\unreal\engine_text.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
+    <ClCompile Include="src\unreal\function_hooks.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
     <ClCompile Include="src\unreal\game_services.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
@@ -370,6 +598,9 @@
     <ClCompile Include="src\unreal\property_path.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
+    <ClCompile Include="src\unreal\property_scalar.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
     <ClCompile Include="src\unreal\property_text.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
@@ -404,10 +635,22 @@
     <None Include="src\runtime\windows\blueprint_template_boundary.inc">
       <Filter>Source Files\Runtime\Windows</Filter>
     </None>
+    <None Include="src\runtime\windows\code_sites.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </None>
     <None Include="src\runtime\windows\native_entry_hook.inc">
       <Filter>Source Files\Runtime\Windows</Filter>
     </None>
-    <None Include="src\runtime\windows\tbcr_trace.inc">
+    <None Include="src\runtime\windows\script_body_hook.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </None>
+    <None Include="src\runtime\windows\stat_item_hook.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </None>
+    <None Include="src\runtime\windows\unit_cap_hook.inc">
+      <Filter>Source Files\Runtime\Windows</Filter>
+    </None>
+    <None Include="src\runtime\windows\unite_parser_hook.inc">
       <Filter>Source Files\Runtime\Windows</Filter>
     </None>
     <None Include="config\infinifusion.ini">
@@ -458,7 +701,16 @@
     <None Include="docs\assets\demons\DevilMsgTable.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\assets\demons\DevilUIGraphicsTable.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\assets\demons\EventUnitePosition.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\demons\NKMBaseTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\fusion\UniteTable.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\assets\garden\GardenDevilParamTable.md">
@@ -480,6 +732,9 @@
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\assets\localization\DevilProfile.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\skills\SkillData.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\cases\freecam.md">
@@ -506,6 +761,9 @@
     <None Include="docs\concepts\languages.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\concepts\lua-scripts.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\concepts\manifest.md">
       <Filter>Documentation</Filter>
     </None>
@@ -519,6 +777,30 @@
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\getting-started.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\README.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\demons.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\elements.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\items.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\races.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\skills.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\special-fusions.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\talk-types.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\troubleshooting.md">

@@ -24,22 +24,9 @@ public:
     {
     }
     bool install() {
-        trampoline_ = VirtualAlloc(nullptr, 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        trampoline_ = prologue_trampoline(runtime_, infinifusion::runtime::windows::build::Hooks::entry_rva, infinifusion::runtime::windows::build::Hooks::prologue);
         if (!trampoline_)
             return false;
-        auto* bytes = static_cast<std::uint8_t*>(trampoline_);
-        std::copy(infinifusion::runtime::windows::build::Hooks::prologue.begin(),
-                  infinifusion::runtime::windows::build::Hooks::prologue.end(), bytes);
-        emit_absolute_jump(bytes + infinifusion::runtime::windows::build::Hooks::prologue.size(),
-                           runtime_.image_base + infinifusion::runtime::windows::build::Hooks::entry_rva +
-                               infinifusion::runtime::windows::build::Hooks::prologue.size());
-        DWORD protection{};
-        if (!VirtualProtect(trampoline_, 20, PAGE_EXECUTE_READ, &protection) ||
-            !FlushInstructionCache(GetCurrentProcess(), trampoline_, 20)) {
-            VirtualFree(trampoline_, 0, MEM_RELEASE);
-            trampoline_ = nullptr;
-            return false;
-        }
         original_ = reinterpret_cast<ConditionalPostLoadFn>(trampoline_);
         hook_ = std::make_unique<CertifiedEntryHook>(
             runtime_, "Shared asset boundary", infinifusion::runtime::windows::build::Hooks::entry_rva,

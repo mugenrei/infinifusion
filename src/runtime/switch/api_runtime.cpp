@@ -14,6 +14,7 @@
 #include "platform/worker.hpp"
 #include "platform/switch/file_log.hpp"
 #include "platform/switch/cxx_runtime.hpp"
+#include "platform/switch/process_memory.hpp"
 #include <atomic>
 #include "unreal/tbcr_materializer.hpp"
 #include "unreal/object_discovery.hpp"
@@ -45,6 +46,8 @@ using Header = unreal::TbcrBufferHeader;
 using Publication = unreal::TbcrPublication;
 uint64_t configured_base, configured_sdk;
 std::atomic<bool> hooks_ready{};
+std::atomic<bool> unit_cap_ready{};
+std::atomic<bool> script_bodies_ready{};
 #ifdef INFINIFUSION_DEVELOPMENT
 std::atomic<bool> native_loader_observer_ready{};
 #endif
@@ -120,11 +123,36 @@ void log_heap(std::string_view where) noexcept {
         log("Module heap state could not be formatted");
     }
 }
-[[noreturn]] void fatal() noexcept {
-    log("fatal: TBCR recovery uncertain; consumer withheld");
+[[noreturn]] void fatal(std::string_view why = "TBCR recovery uncertain; consumer withheld") noexcept {
+    log("fatal: " + std::string(why));
     svcBreak(BreakReason_Assert, 0, 0);
     for (;;)
         asm volatile("yield" ::: "memory");
+}
+
+std::vector<game::CapacitySites> certified_capacities() {
+    std::vector<game::CapacitySites> out;
+    for (const auto& binding : build::Capacity::bindings) {
+        const bool original = std::all_of(binding.sites.begin(), binding.sites.end(), [](const auto& site) {
+            const auto* code = reinterpret_cast<const std::uint8_t*>(configured_base + site.rva);
+            return std::equal(code, code + site.size, site.original.begin());
+        });
+        if (original)
+            out.push_back(binding);
+        else
+            log(std::string(binding.capacity->constant.name) + " code does not match this build; it stays " +
+                std::to_string(binding.capacity->constant.original));
+    }
+    return out;
+}
+
+bool replace_code_site(const game::CodeSite& site, std::span<const std::uint8_t> expected,
+                       std::span<const std::uint8_t> replacement) {
+    const auto patch =
+        platform::switch_runtime::replace_code(configured_base + site.rva, expected.data(), replacement.data(), site.size);
+    if (!patch.alias_unmapped || (!patch.installed && !patch.restored_on_failure))
+        fatal("uncertain game constant code write");
+    return patch.installed;
 }
 struct ApiRuntime : SharedRuntime {
     std::shared_ptr<ObjectAccess> bindings;
@@ -133,7 +161,7 @@ struct ApiRuntime : SharedRuntime {
     std::shared_ptr<unreal::ValueOperations> value_operations;
     std::shared_ptr<unreal::FunctionDispatcher> dispatcher;
     explicit ApiRuntime(std::uint64_t base)
-        : bindings(std::make_shared<ObjectAccess>(base)), allocator(make_engine_allocator(base)),
+        : bindings(std::make_shared<ObjectAccess>(base, script_bodies_ready.load(std::memory_order_acquire))), allocator(make_engine_allocator(base)),
           object_serial(make_object_serial_operation(base)), value_operations(make_value_operations(base)),
           dispatcher(make_function_dispatcher(base)) {
         attach_engine(bindings, value_operations, allocator, object_serial, dispatcher,
@@ -302,6 +330,8 @@ void complete_client_startup(ApiRuntime& runtime) noexcept {
                 complete =
                     !runtime.settings.api_enabled ||
                     runtime.start_executable_clients(*runtime.module_loader, runtime.settings, runtime.paths);
+#else
+                runtime.start_lua_mods(runtime.settings, runtime.paths);
 #endif
                 if (complete) {
 #ifdef INFINIFUSION_DEVELOPMENT
@@ -364,6 +394,12 @@ void configure_api_runtime(uint64_t main_base, uint64_t sdk_base) noexcept {
 void set_api_hooks_ready(bool ready) noexcept {
     hooks_ready.store(ready, std::memory_order_release);
 }
+void set_unit_cap_ready(bool installed) noexcept {
+    unit_cap_ready.store(installed, std::memory_order_release);
+}
+void set_script_bodies_ready(bool installed) noexcept {
+    script_bodies_ready.store(installed, std::memory_order_release);
+}
 #ifdef INFINIFUSION_DEVELOPMENT
 void set_native_loader_observer_ready(bool installed) noexcept {
     native_loader_observer_ready.store(installed, std::memory_order_release);
@@ -420,7 +456,7 @@ void admit_mounted_catalog(const char* mounted_name) noexcept {
         defaults.hot_reload = true;
         defaults.mods_directory = "mods";
         defaults.plugins_directory = "plugins";
-        defaults.lua_directory = "lua";
+        defaults.lua_mods = {"*"};
         defaults.poll_interval_ms = 1000;
         defaults.callback_budget_us = 1500;
         auto settings = read_client_settings(directory / "infinifusion.ini", defaults);
@@ -449,6 +485,11 @@ void admit_mounted_catalog(const char* mounted_name) noexcept {
         }
         owned->module_loader = platform::switch_runtime::make_native_module_loader(configured_sdk);
 #endif
+        if (unit_cap_ready.load(std::memory_order_acquire))
+            owned->engine().enable_unit_caps();
+        else
+            log("Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
+        owned->engine().enable_capacities(certified_capacities(), replace_code_site);
         log("Product profile=" + std::string(profile_name) +
             "; engine target=SMTVV Switch 1.0.3; startup hook certificates attached");
         log_heap("at startup");
@@ -534,6 +575,21 @@ void before_component_copy(void* actor, void* source) noexcept {
         } catch (...) {
         }
     }
+}
+std::optional<game::UnitCapProvider::Caps> unit_caps(bool big_cap, std::span<const std::int32_t> skills,
+                                                     game::Facts& facts) noexcept {
+    auto* runtime = runtime_state.load(std::memory_order_acquire);
+    if (!runtime)
+        return std::nullopt;
+    try {
+        return runtime->engine().party_caps(big_cap, skills, facts);
+    } catch (...) {
+        try {
+            runtime->host.fault("unit cap rules failed");
+        } catch (...) {
+        }
+    }
+    return std::nullopt;
 }
 void before_tbcr_parser(void* asset) noexcept {
     auto* runtime = runtime_state.load(std::memory_order_acquire);

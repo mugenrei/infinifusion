@@ -235,6 +235,8 @@ core::Result<ClientSettings> decode_client_settings(std::string_view bytes, cons
         path_from_utf8(utf8(get(u"API", u"PluginsDirectory", path_to_utf8(defaults.plugins_directory))));
     out.lua_directory =
         path_from_utf8(utf8(get(u"API", u"LuaDirectory", path_to_utf8(defaults.lua_directory))));
+    if (out.lua_directory.empty())
+        out.lua_directory = out.mods_directory;
 
     const auto has_key = [&](std::u16string_view key) {
         return std::any_of(entries.begin(), entries.end(), [&](const Entry& entry) {
@@ -270,6 +272,7 @@ core::Result<ClientSettings> decode_client_settings(std::string_view bytes, cons
     capture.export_object_properties = boolean(u"ExportObjectProperties", capture.export_object_properties);
     capture.max_script_message_assets = number(u"MaxScriptMessageAssets", capture.max_script_message_assets);
     capture.max_object_exports = number(u"MaxObjectExports", capture.max_object_exports);
+    capture.reflection_dump = boolean(u"ReflectionDump", capture.reflection_dump);
 #endif
     return out;
 }

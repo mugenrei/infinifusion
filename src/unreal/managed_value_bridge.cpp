@@ -263,6 +263,7 @@ bool ManagedValueBridge::dispose(State& state) noexcept {
         return !state.unknown;
     }
     if (state.parameters) {
+        std::string why = "quarantined before cleanup";
         if (!state.unknown) {
             try {
                 if (!allocator_.unchanged(state.allocator) ||
@@ -285,13 +286,17 @@ bool ManagedValueBridge::dispose(State& state) noexcept {
                 if (!allocator_.unchanged(state.allocator) ||
                     !allocator_.resize(state.allocator, state.memory, 0, &freed) || freed)
                     fail("managed parameter free outcome unknown");
+            } catch (const std::exception& error) {
+                why = error.what();
+                state.unknown = true;
             } catch (...) {
+                why = "unknown exception";
                 state.unknown = true;
             }
         }
         if (state.unknown) {
             ++unknown_events_;
-            log_line("ERROR", "managed parameter frame quarantined: no cleanup retry");
+            log_line("ERROR", "managed parameter frame quarantined (" + why + "): no cleanup retry");
         }
         state.memory = nullptr;
         return !state.unknown;

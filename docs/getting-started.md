@@ -6,7 +6,7 @@
 2. Go to the game folder, then `Project\Binaries\Win64`. `SMT5V-Win64-Shipping.exe` lives there.
 3. If there's already a `winmm.dll` in there, it's from another mod. Move it somewhere safe.
 4. Copy `winmm.dll` and `infinifusion.ini` into that folder.
-5. Create `Project\Content\Paks\~mods\Infinifusion\`. Your JSON mods go there, one folder each.
+5. Create `Project\Content\Paks\~mods\Infinifusion\`. Your mods go there, one folder each.
 
 Start the game once and close it. You should now have `infinifusion.log` next
 to the DLL. If it's there, it's working.

@@ -2,6 +2,7 @@
 #include "runtime/shared/engine_services.hpp"
 #ifdef INFINIFUSION_DEVELOPMENT
 #include "runtime/shared/capture_client.hpp"
+#include "runtime/shared/reflection_dump_client.hpp"
 #endif
 #include "infinifusion/sdk.hpp"
 #include <algorithm>
@@ -13,8 +14,6 @@ namespace infinifusion::runtime {
 namespace {
 constexpr uint32_t log_info = 1;
 constexpr uint32_t log_error = 2;
-
-#if defined(INFINIFUSION_DEVELOPMENT)
 
 std::vector<std::string> configured_or_all(const std::vector<std::string>& configured,
                                            const std::filesystem::path& directory,
@@ -38,6 +37,8 @@ std::vector<std::string> configured_or_all(const std::vector<std::string>& confi
     std::sort(names.begin(), names.end());
     return names;
 }
+
+#if defined(INFINIFUSION_DEVELOPMENT)
 
 uint32_t guarded_plugin_entry(IF_PluginEntry entry, const IF_Api* api, IF_Plugin* plugin) noexcept {
     try {
@@ -130,6 +131,13 @@ bool SharedRuntime::json_queued() const noexcept {
 #if defined(INFINIFUSION_DEVELOPMENT)
 void SharedRuntime::start_capture(const CaptureSettings& settings, const std::filesystem::path& output,
                                   std::string backend) {
+    if (settings.reflection_dump && !reflection_)
+        try {
+            reflection_ = std::make_unique<ReflectionDumpClient>(
+                host.api(), std::chrono::milliseconds(settings.initial_delay_ms), output, backend);
+        } catch (const std::exception& error) {
+            log(log_error, "Reflection dump startup rejected: " + std::string(error.what()));
+        }
     if (!settings.enabled || capture_)
         return;
     try {
@@ -179,16 +187,7 @@ bool SharedRuntime::start_executable_clients(platform::NativeModuleLoader& loade
         ++next_configured_native_;
     }
 
-    if (!configured_lua_started_) {
-        configured_lua_started_ = true;
-        for (const auto& name : configured_or_all(settings.lua_mods, paths.lua_directory, {})) {
-#if defined(INFINIFUSION_LUA)
-            load_lua(paths.lua_directory, name);
-#else
-            log(log_error, "Configured Lua mod cannot start: Lua client is not compiled: " + name);
-#endif
-        }
-    }
+    start_lua_mods(settings, paths);
     return true;
 }
 bool SharedRuntime::start_native(IF_PluginEntry entry, std::string_view label) {
@@ -230,7 +229,14 @@ bool SharedRuntime::start_native(IF_PluginEntry entry, std::string_view label) {
     return true;
 }
 
-#if defined(INFINIFUSION_LUA)
+#endif
+void SharedRuntime::start_lua_mods(const ClientSettings& settings, const ClientPaths& paths) {
+    if (lua_started_)
+        return;
+    lua_started_ = true;
+    for (const auto& name : configured_or_all(settings.lua_mods, paths.lua_directory, {}))
+        load_lua(paths.lua_directory, name);
+}
 bool SharedRuntime::load_lua(const std::filesystem::path& root, std::string_view folder_view) {
     const std::string folder(folder_view);
     auto client = std::make_unique<host::LuaClient>(host.api());
@@ -245,13 +251,13 @@ bool SharedRuntime::load_lua(const std::filesystem::path& root, std::string_view
     log(log_info, "Lua mod initialized through public API: " + mod_id);
     return true;
 }
-#endif
-#endif
 
 void SharedRuntime::poll_clients(bool manual_reload, std::chrono::steady_clock::time_point now) {
 #if defined(INFINIFUSION_DEVELOPMENT)
     if (capture_)
         capture_->poll(now);
+    if (reflection_)
+        reflection_->poll(now);
     for (auto& client : native_clients_) {
         const auto previous = client->state();
         client->poll();
@@ -263,7 +269,7 @@ void SharedRuntime::poll_clients(bool manual_reload, std::chrono::steady_clock::
                                (detail.empty() ? "" : ": " + detail));
         }
     }
-#if defined(INFINIFUSION_LUA)
+#endif
     for (auto& client : lua_clients_) {
         const auto previous = client->session().state();
         client->poll();
@@ -275,8 +281,6 @@ void SharedRuntime::poll_clients(bool manual_reload, std::chrono::steady_clock::
                                (detail.empty() ? "" : ": " + detail));
         }
     }
-#endif
-#endif
 
     if (!json_ || (!manual_reload && now < next_json_poll_))
         return;

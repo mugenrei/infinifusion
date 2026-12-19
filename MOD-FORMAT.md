@@ -2,7 +2,7 @@
 
 A JSON mod is a folder with one `mod.json` manifest and one or more patch files.
 It needs no code. This page is the reference for the file format in
-Infinifusion 1.0.
+Infinifusion 1.1.
 
 Mods are read at start-up and again when their files change (see the package
 README). If two mods change the same value, the one with the higher `priority`
@@ -59,6 +59,7 @@ Every patch file starts with `schema_version: 1` and an `asset_type`:
 | `blueprint_properties` | Properties of a Blueprint, its defaults or one of its components | `object`, `edits` |
 | `object` | Same as `blueprint_properties` | `object`, `edits` |
 | `tbcr` | Records of the game's binary tables (demons, skills, fusion, demon graphics) | `asset`, `edits` |
+| `unit_cap` | The HP and MP caps of party members | `contributions` |
 
 Asset paths are full Unreal object paths such as
 `/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl.PlayerCameraInitParamTbl`.
@@ -310,6 +311,89 @@ and `recovery` and no ailment names. `ailments.<name>` in skills is `death`,
 Skill fields hold skill IDs in `skills`, `auto_skills`, `learned_*.skill` and
 `unique_skill`. `name_id` is a `CharacterName` label number. Demon IDs are the
 record numbers of `nkm_base` `base`.
+
+## Unit caps (HP and MP)
+
+The game caps the maximum HP and MP of the protagonist and demons at 999 (enemies
+use 9999). A `unit_cap` patch adds fixed contributions to that cap:
+
+```json
+{
+  "schema_version": 1,
+  "asset_type": "unit_cap",
+  "contributions": [
+    { "name": "limit-break", "stat": "hp", "amount": 9000 },
+    { "name": "mana-boost", "stat": "mp", "percent": 20 }
+  ]
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | Your name for the contribution. Two mods that use the same `stat` and `name` change the same contribution: the higher priority wins. Different names add up. |
+| `stat` | yes | `hp` or `mp`. |
+| `amount` | one of the two | Whole number added to the cap (negative lowers it). |
+| `percent` | one of the two | Whole percent the cap grows by, after every `amount` (negative shrinks it). |
+
+The cap of a unit is `(999 + the amounts) * (100 + the percents) / 100`, rounded
+down, with the part in brackets and the result each kept between 1 and 9999: the
+game's own calculation, and the status screen's four digits, stop at 9999. This
+is the game's own order and rounding for passive skills (a percent above 100 that
+changes nothing adds 1). Passive skills still add their percentage to the unit's
+HP first, so the cap is what they are measured against. The cap applies when the
+game recalculates a unit (level up, equipment, skills); a unit
+shown before a change keeps its values until then. Enemies are not changed.
+
+A cap that depends on the game (a learned Miracle, a Godborn run, the unit's own
+passive skills) is logic, so it is a `smtvv.unit_cap` callback in Lua or native
+code, not JSON. Any other field is refused with that hint.
+
+A contribution is accepted or refused as a whole, and the log says why. This
+needs the game hook that Infinifusion installs at start-up; if it cannot be
+installed on a game build, the log says so and a mod with a `unit_cap` patch is
+left out rather than loaded without its caps.
+
+## New Miracles
+
+Miracles are the records of
+`/Game/Blueprints/Gamedata/BinTable/GodParameter/Table/GodParameterDataTable.GodParameterDataTable`
+(table `0`, 20-byte records; the game has 146, ids 0-145). A Miracle's id is its
+record position. Append records with raw `tbcr` writes covering all 20 bytes:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `u16` | id (the record's position) |
+| 2 | `u16` | menu order within its category (0 hides the Miracle) |
+| 4 | `u16` | prerequisite Miracle id, 0 for none |
+| 6 | `u8` | menu category: 1 HADOU, 2 HUKUIN, 3 KAKUSEI (Awakening), 4 BANSYOU |
+| 7 | `u8` | not identified yet (the game copies it; Moral Transcendence has 1) |
+| 8 | `u32` | event flag that must be set for it to show, 0 for none (801 = Godborn run) |
+| 12 | `u16` | Glory cost |
+| 14 | `u8` | not 0 if it can be toggled |
+| 15 | `u8` | not identified yet (use 0) |
+| 16 | `u32` | effect value, read only by the game's own Miracles |
+
+The menu groups Miracles by category and sorts each category by order; the
+player's sort menu can reverse it.
+
+The Miracle count is a capacity constant: when the game loads the table,
+Infinifusion sets the count compiled into the game's code to the table's record
+count, so the menu, learning, the Miracle counters and the save cover the new ids.
+The game keeps at most 255 Miracles (ids 0-254): some of its loops count with one
+byte, and its learned storage has 256 entries on both platforms. A larger table is
+logged and the count stays as it was.
+
+The game finds a Miracle's name and help by message position, not by label. Add
+one entry per new Miracle to
+`/Game/Blueprints/Gamedata/BinTable/GodParameter/Message/GodParameterName.GodParameterName`
+and `.../GodParameterHelpMessage.GodParameterHelpMessage`. New labels are added
+in label order, so name them so they sort by id, for example `GP_NAME_146` and
+`GP_HM_146` (the game's own are `GP_NAME_000` to `GP_NAME_145`).
+
+Appended records follow mod order (owner, then edit `id`). If two mods add
+Miracles, the second mod's ids start after the first mod's. A new Miracle does
+nothing by itself; pair it with a script that asks whether it is learned, such as
+a `smtvv.unit_cap` callback in Lua.
 
 ## New entries: `$id`
 

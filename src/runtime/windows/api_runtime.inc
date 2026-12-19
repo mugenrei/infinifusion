@@ -1,6 +1,5 @@
 struct NativeApiRuntime : infinifusion::runtime::SharedRuntime {
     std::shared_ptr<Runtime> runtime;
-    std::unique_ptr<TbcrTrace> tbcr_trace;
     DWORD game_thread{};
     std::atomic<bool> discovery_ready{};
     std::uint32_t callback_budget_us{1500};
@@ -70,8 +69,6 @@ void native_api_tick_cpp() {
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    if (state->tbcr_trace)
-        state->tbcr_trace->tick(thread);
 #ifdef INFINIFUSION_DEVELOPMENT
     if (auto* probe = g_blueprint_creation_probe.load(std::memory_order_acquire))
         probe->tick();

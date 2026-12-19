@@ -17,6 +17,7 @@
   * [Binary tables (TBCR)](concepts/tbcr-records.md)
   * [Blueprint properties](concepts/blueprint-properties.md)
   * [New entries with $id](concepts/new-entries.md)
+  * [Lua scripts](concepts/lua-scripts.md)
 
 * **Tables**
   * Demons

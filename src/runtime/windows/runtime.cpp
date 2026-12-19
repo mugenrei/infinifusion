@@ -3,6 +3,7 @@
 #include "runtime/shared/runtime.hpp"
 #include "runtime/shared/engine_services.hpp"
 #include "runtime/shared/client_settings.hpp"
+#include "runtime/shared/script_calls.hpp"
 #include "runtime/windows/engine_bindings.hpp"
 #include "runtime/windows/build_descriptor.hpp"
 #ifdef INFINIFUSION_DEVELOPMENT
@@ -21,6 +22,7 @@
 #include "unreal/property_path.hpp"
 #include "unreal/managed_value_bridge.hpp"
 #include "unreal/game_services.hpp"
+#include "unreal/function_hooks.hpp"
 #include "unreal/object_property_provider.hpp"
 #include "unreal/sparse_containers.hpp"
 #include "bootstrap/startup.hpp"
@@ -38,9 +40,6 @@
 #include "unreal/property_import.hpp"
 #include "unreal/property_text.hpp"
 #include "unreal/property_numeric.hpp"
-#ifdef INFINIFUSION_LUA
-#include "host/lua_client.hpp"
-#endif
 #endif
 
 #include <Windows.h>
@@ -119,6 +118,17 @@ struct Runtime : infinifusion::unreal::ReflectionBindings {
         return infinifusion::platform::safe_copy(source, bytes.data(), bytes.size());
     }
     bool class_default_layout_certified() const override;
+    ImageRange main_image() const noexcept override {
+        return {reinterpret_cast<std::uintptr_t>(image_base), image_size};
+    }
+    infinifusion::runtime::ScriptCallCertificate<build::ScriptCalls> script_call_certificate;
+    bool script_bodies_routed{};
+    infinifusion::core::Result<const infinifusion::unreal::ScriptCallLayout*> script_calls() override {
+        if (exe_timestamp != build::Image::timestamp || image_size != build::Image::image_size)
+            return infinifusion::core::make_error(infinifusion::core::ErrorCode::CapabilityUnavailable,
+                                                  "the script VM is certified for another game build");
+        return script_call_certificate.get(reinterpret_cast<std::uintptr_t>(image_base), script_bodies_routed);
+    }
     bool mmi_postload_certified(const void* object) const noexcept override {
         const auto vtable = infinifusion::platform::safe_read<void*>(object);
         return exe_timestamp == build::Image::timestamp && image_size == build::Image::image_size && vtable &&
@@ -762,11 +772,7 @@ bool Runtime::class_default_layout_certified() const {
     return certified_class_default_layout(*this);
 }
 #include "runtime/windows/native_entry_hook.inc"
-void emit_absolute_jump(std::uint8_t*, const void*);
 using EngineAllocator = infinifusion::unreal::EngineAllocator;
-#ifdef INFINIFUSION_DEVELOPMENT
-#include "runtime/windows/engine_allocator_probe.inc"
-#endif
 using ManagedValueBridge = infinifusion::unreal::ManagedValueBridge;
 #include "runtime/windows/blueprint_template_boundary.inc"
 #ifdef INFINIFUSION_DEVELOPMENT
@@ -779,8 +785,12 @@ using ManagedValueBridge = infinifusion::unreal::ManagedValueBridge;
 #ifdef INFINIFUSION_DEVELOPMENT
 #include "runtime/windows/nkm_provider.inc"
 #endif
-#include "runtime/windows/tbcr_trace.inc"
 #include "runtime/windows/api_runtime.inc"
+#include "runtime/windows/unit_cap_hook.inc"
+#include "runtime/windows/script_body_hook.inc"
+#include "runtime/windows/unite_parser_hook.inc"
+#include "runtime/windows/code_sites.inc"
+#include "runtime/windows/stat_item_hook.inc"
 #endif
 
 void __fastcall game_engine_tick_hook(void* engine, float delta_seconds, std::uint8_t idle_mode) {
@@ -793,17 +803,6 @@ void __fastcall game_engine_tick_hook(void* engine, float delta_seconds, std::ui
         inside_hook = false;
     }
     g_tick_hook.original(engine, delta_seconds, idle_mode);
-}
-
-void emit_absolute_jump(std::uint8_t* destination, const void* target) {
-    destination[0] = 0xFF;
-    destination[1] = 0x25;
-    destination[2] = 0x00;
-    destination[3] = 0x00;
-    destination[4] = 0x00;
-    destination[5] = 0x00;
-    const auto address = reinterpret_cast<std::uintptr_t>(target);
-    std::memcpy(destination + 6, &address, sizeof(address));
 }
 
 DWORD find_main_thread_id(DWORD fallback) {
@@ -856,28 +855,14 @@ bool install_game_engine_tick_hook(Runtime& runtime) {
         return false;
     }
 
-    constexpr std::size_t jump_size = 14;
-    constexpr std::size_t trampoline_size = build::Tick::prologue.size() + jump_size;
-    auto* trampoline = static_cast<std::uint8_t*>(
-        VirtualAlloc(nullptr, trampoline_size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    const auto rva = static_cast<std::uintptr_t>(target - runtime.image_base);
+    auto* trampoline = prologue_trampoline(runtime, rva, build::Tick::prologue);
     if (!trampoline) {
-        log_line("ERROR", "Could not allocate the game-tick trampoline.");
-        return false;
-    }
-    std::memcpy(trampoline, g_tick_hook.original_bytes.data(), g_tick_hook.original_bytes.size());
-    emit_absolute_jump(trampoline + g_tick_hook.original_bytes.size(),
-                       target + g_tick_hook.original_bytes.size());
-
-    DWORD trampoline_protection{};
-    if (!VirtualProtect(trampoline, trampoline_size, PAGE_EXECUTE_READ, &trampoline_protection) ||
-        !FlushInstructionCache(GetCurrentProcess(), trampoline, trampoline_size)) {
-        VirtualFree(trampoline, 0, MEM_RELEASE);
-        log_line("ERROR", "Could not finalize the game-tick trampoline.");
+        log_line("ERROR", "Could not build the game-tick trampoline.");
         return false;
     }
 
     auto retained_runtime = std::make_unique<Runtime>(runtime);
-    const auto rva = static_cast<std::uintptr_t>(target - runtime.image_base);
     auto hook = std::make_unique<CertifiedEntryHook>(
         *retained_runtime, "UGameEngine::Tick", rva, build::Tick::prologue, rva, build::Tick::prologue,
         trampoline, reinterpret_cast<void*>(&game_engine_tick_hook));
@@ -938,7 +923,7 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
     client_defaults.poll_interval_ms = 1000;
     client_defaults.reload_key = "F6";
     client_defaults.plugins_directory = L"infinifusion_plugins";
-    client_defaults.lua_directory = L"infinifusion_mods";
+    client_defaults.lua_mods = {"*"};
     client_defaults.callback_budget_us = 1500;
     client_defaults.debug_logging = false;
     const auto client_settings_result = infinifusion::runtime::read_client_settings(
@@ -1000,7 +985,7 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
 
     {
         std::ostringstream identity;
-        identity << "Profile=" << infinifusion::runtime::profile_name << " version=1.0.0 API=0x" << std::hex
+        identity << "Profile=" << infinifusion::runtime::profile_name << " version=1.1.0 API=0x" << std::hex
                  << std::uppercase << std::setfill('0') << std::setw(8) << IF_API_VERSION
                  << " debug=" << (g_debug_logging ? "true" : "false");
         log_line("INFO", identity.str());
@@ -1111,14 +1096,12 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
             infinifusion::runtime::development_profile &&
             GetPrivateProfileIntW(L"Diagnostics", L"ObjectPropertyTiming", 0,
                                   (state->runtime->module_directory / L"infinifusion.ini").c_str()) != 0;
-        {
-            state->tbcr_trace = std::make_unique<TbcrTrace>(*state->runtime);
-            g_tbcr_trace.store(state->tbcr_trace.get(), std::memory_order_release);
-        }
-        if (!install_game_engine_tick_hook(*state->runtime)) {
-            g_tbcr_trace.store(nullptr, std::memory_order_release);
+
+        state->runtime->script_bodies_routed = script_body_hook::install(*state->runtime);
+        if (!state->runtime->script_bodies_routed)
+            log_line("WARN", "Blueprint function body hook unavailable; unreal.function_hooks is not offered");
+        if (!install_game_engine_tick_hook(*state->runtime))
             return;
-        }
         auto* installed_api = state.release();
         g_native_api.store(installed_api, std::memory_order_release);
         {
@@ -1140,6 +1123,19 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
                 log_line("WARN", "Blueprint creation observation unavailable; no coverage claimed");
         }
 #endif
+        if (!unite_parser_hook::install(*installed_api->runtime))
+            log_line("WARN", "Unite table parser hook unavailable; a fresh fusion table is parsed without "
+                             "republishing mod sources first");
+        if (unit_cap_hook::install(*installed_api->runtime))
+            installed_api->engine().enable_unit_caps();
+        else
+            log_line("WARN", "Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
+        if (stat_item_hook::install(*installed_api->runtime))
+            installed_api->engine().enable_stat_item_limits();
+        else
+            log_line("WARN", "Stat item functions unavailable; smtvv.stat_item_limit is not offered");
+        installed_api->engine().enable_capacities(code_sites::certified_bindings(*installed_api->runtime),
+                                                  code_sites::writer(*installed_api->runtime));
         log_line("INFO", "Infinifusion API attached; clients are being admitted before engine readiness.");
 #ifdef INFINIFUSION_DEVELOPMENT
         if (native_api_enabled && installed_api->module_loader) {
@@ -1149,6 +1145,9 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
         } else if (native_api_enabled) {
             log_line("ERROR", "Executable clients could not start: native module loader is unavailable.");
         }
+#else
+        if (native_api_enabled)
+            installed_api->start_lua_mods(client_settings, client_paths);
 #endif
         const bool json_admitted = installed_api->start_json(
             {native_api_enabled && client_settings.overlay_enabled, client_paths.mods_directory,

@@ -21,15 +21,14 @@ class FunctionDispatcher;
 #if defined(INFINIFUSION_DEVELOPMENT)
 #include "platform/native_module.hpp"
 #include "host/client_session.hpp"
-#if defined(INFINIFUSION_LUA)
+#endif
 #include "host/lua_client.hpp"
-#endif
-#endif
 
 namespace infinifusion::runtime {
 
 class EngineServices;
 class CaptureClient;
+class ReflectionDumpClient;
 
 struct JsonSettings {
     bool enabled{true};
@@ -75,10 +74,9 @@ public:
     platform::ModuleLoadStatus load_native(platform::NativeModuleLoader&, const std::filesystem::path&);
 
     bool start_executable_clients(platform::NativeModuleLoader&, const ClientSettings&, const ClientPaths&);
-#if defined(INFINIFUSION_LUA)
-    bool load_lua(const std::filesystem::path& root, std::string_view folder);
 #endif
-#endif
+
+    void start_lua_mods(const ClientSettings&, const ClientPaths&);
 
     void poll_clients(bool manual_reload,
                       std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
@@ -94,15 +92,15 @@ private:
 
 #if defined(INFINIFUSION_DEVELOPMENT)
     std::unique_ptr<CaptureClient> capture_;
+    std::unique_ptr<ReflectionDumpClient> reflection_;
     std::vector<std::unique_ptr<host::ClientSession>> native_clients_;
     std::vector<std::string> native_names_;
     bool native_names_resolved_{};
     std::size_t next_configured_native_{};
-    bool configured_lua_started_{};
-#if defined(INFINIFUSION_LUA)
+#endif
+    bool load_lua(const std::filesystem::path& root, std::string_view folder);
     std::vector<std::unique_ptr<host::LuaClient>> lua_clients_;
-#endif
-#endif
+    bool lua_started_{};
 };
 
 }

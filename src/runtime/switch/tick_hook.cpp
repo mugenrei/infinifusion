@@ -70,6 +70,6 @@ platform::switch_runtime::CodePatch install_tick_observer(u64 main_base) {
     configured_base = main_base;
     const auto entry = main_base + build::Tick::tick_offset;
     __atomic_store_n(&infinifusion_switch_tick_resume, entry + sizeof(expected), __ATOMIC_RELEASE);
-    return platform::switch_runtime::replace_startup_code(entry, expected, replacement, sizeof(expected));
+    return platform::switch_runtime::replace_code(entry, expected, replacement, sizeof(expected));
 }
 }

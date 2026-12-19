@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define IF_API_VERSION 0x00010011u
+#define IF_API_VERSION 0x00010013u
 #define IF_API_OLDEST_ACCEPTED 0x00010011u
 
 #define IF_API_USABLE(api)                                                                                   \
@@ -332,6 +332,11 @@ typedef struct IF_BackendInfo {
 } IF_BackendInfo;
 
 enum IF_CaptureFlags { IF_CAPTURE_EXPECT_IDENTITY = 1u };
+
+typedef struct IF_ReflectionQuery {
+    uint32_t size, flags;
+    uint32_t start_index, scan_limit, result_limit;
+} IF_ReflectionQuery;
 typedef struct IF_CaptureQuery {
     uint32_t size;
     uint32_t raw_fallback;
@@ -354,6 +359,18 @@ typedef struct IF_Event {
     char message[192];
     uint64_t payload_size;
 } IF_Event;
+
+typedef uint64_t IF_Callback;
+typedef uint64_t IF_Context;
+
+typedef uint32_t(IF_CALL* IF_CallbackFunction)(IF_Context context, IF_Callback callback, void* user_data);
+typedef struct IF_CallbackSpec {
+    uint32_t size, flags;
+    IF_String point;
+    IF_String target;
+    IF_CallbackFunction function;
+    void* user_data;
+} IF_CallbackSpec;
 
 typedef struct IF_Api {
     uint32_t size;
@@ -407,6 +424,18 @@ typedef struct IF_Api {
     uint32_t(IF_CALL* event_subscribe)(IF_Owner, uint32_t kinds);
 
     uint32_t(IF_CALL* event_read)(IF_Owner, IF_Event*, const IF_CopyBuffer* asset);
+
+    uint32_t(IF_CALL* reflection_dump)(IF_Owner, const IF_ReflectionQuery*, IF_Request*);
+
+    uint32_t(IF_CALL* callback_register)(IF_Owner, const IF_CallbackSpec*, IF_Callback*);
+    uint32_t(IF_CALL* callback_unregister)(IF_Owner, IF_Callback);
+
+    uint32_t(IF_CALL* context_get)(IF_Context, IF_String name, IF_ReadResult*, const IF_CopyBuffer*);
+
+    uint32_t(IF_CALL* context_set)(IF_Context, IF_String name, const IF_Value*);
+
+    uint32_t(IF_CALL* context_read)(IF_Context, const IF_Target*, IF_String property, IF_Request*);
+    uint32_t(IF_CALL* context_invoke)(IF_Context, const IF_InvokeSpec*, IF_Request*);
 } IF_Api;
 
 typedef struct IF_Plugin {

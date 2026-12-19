@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/result.hpp"
 #include "unreal/engine_types.hpp"
 #include "unreal/property_layout.hpp"
 #include "unreal/property_chain.hpp"
@@ -123,10 +124,27 @@ struct ReflectionLayout {
     std::ptrdiff_t array_data{}, array_num{}, array_max{};
     std::ptrdiff_t function_flags{}, function_parameter_bytes{};
     std::ptrdiff_t function_num_parameters{}, function_return_offset{};
+    std::ptrdiff_t function_native{};
     std::ptrdiff_t table_row_struct{};
     std::ptrdiff_t table_row_map{};
     std::ptrdiff_t table_pair_name{}, table_pair_value{};
     std::size_t table_pair_stride{};
+};
+
+struct ScriptCallLayout {
+    std::ptrdiff_t frame_node{}, frame_object{}, frame_code{}, frame_locals{};
+    std::ptrdiff_t frame_most_recent_property{}, frame_most_recent_address{};
+    std::ptrdiff_t frame_out_parms{}, frame_current_native{};
+    std::ptrdiff_t out_property{}, out_address{}, out_next{};
+    std::size_t out_record_size{};
+
+    using Native = void (*)(void* context, void* stack, void* result);
+    Native* natives{};
+    std::uint8_t local_variable{}, local_out_variable{}, end_parameters{}, call_math{};
+
+    Native script_function{};
+
+    bool script_bodies{};
 };
 
 class ReflectionBindings : public ObjectBindings {
@@ -137,6 +155,15 @@ public:
     virtual bool read_memory(const void* source, std::span<std::byte> bytes) const noexcept = 0;
     virtual bool class_default_layout_certified() const = 0;
     virtual bool mmi_postload_certified(const void* object) const noexcept = 0;
+
+    struct ImageRange {
+        std::uintptr_t base{}, size{};
+    };
+    virtual ImageRange main_image() const noexcept = 0;
+
+    virtual core::Result<const ScriptCallLayout*> script_calls() {
+        return core::make_error(core::ErrorCode::CapabilityUnavailable, "this backend has no script VM bindings");
+    }
 };
 
 }

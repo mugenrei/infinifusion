@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-Standalone JSON modding for SMTV Vengeance, on Steam and Switch.
+Standalone JSON and Lua modding for SMTV Vengeance, on Steam and Switch.
 
-Supports reflected UDataTable rows, ScriptMessageAsset entries, MMIAsset TBCR records and reflected UObject/Blueprint properties. For version 1.0.3a Steam build 17140961 and Switch 1.0.3, haven't tested on other versions.
+JSON mods change reflected UDataTable rows, ScriptMessageAsset entries, MMIAsset TBCR records and reflected UObject/Blueprint properties. Lua mods add rules on top: they react to the game, hook game and Blueprint functions and call them. For version 1.0.3a Steam build 17140961 and Switch 1.0.3, haven't tested on other versions.
 
 ## Build
 
@@ -51,12 +51,12 @@ On Switch (Atmosphere), see [INSTALL-SWITCH.md](INSTALL-SWITCH.md). On Steam:
 
 - Copy `winmm.dll` and `infinifusion.ini` to the runtime folder on `Project/Binaries/Win64`.
 
-- Place each JSON mod folder (containing `mod.json`) under `Project/Content/Paks/~mods/infinifusion`.
+- Place each mod folder (containing `mod.json`, `main.lua` or both) under `Project/Content/Paks/~mods/infinifusion`.
 
 ## Tips
 
 - F6 reloads changed definitions, some changes require a menu reopening, a fresh asset load, or restarting the
-game.
+game. Lua scripts load at startup, so a changed `main.lua` needs a restart.
 
 - For troubleshooting, set `[Logging] DebugMode=true` in `infinifusion.ini`, restart, reproduce the issue, then close the game and send `infinifusion.log` with the mod versions and reproduction steps, `infinifusion.previous.log` retains the preceding run. Set it back to false for playing normal.
 

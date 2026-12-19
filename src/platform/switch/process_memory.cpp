@@ -157,7 +157,7 @@ MemoryProbe probe_code_alias(u64 code_address) {
     return probe;
 }
 
-CodePatch replace_startup_code(u64 address, const u8* expected, const u8* replacement, unsigned size) {
+CodePatch replace_code(u64 address, const u8* expected, const u8* replacement, unsigned size) {
     CodePatch patch{invalid_probe_state, false, true, true};
     const auto offset = address & 4095;
     const auto page_address = address & ~u64{4095};

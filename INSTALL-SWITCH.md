@@ -1,7 +1,7 @@
-# Infinifusion 1.0 for Switch
+# Infinifusion 1.1 for Switch
 
-Infinifusion 1.0 runs JSON mods for Shin Megami Tensei V: Vengeance on a Nintendo
-Switch. It needs a console running Atmosphere (it is installed under
+Infinifusion 1.1 runs JSON and Lua mods for Shin Megami Tensei V: Vengeance on a
+Nintendo Switch. It needs a console running Atmosphere (it is installed under
 `atmosphere/contents` on the SD card) and the game at version 1.0.3, title ID
 `010069C01AB82000`. No other mod loader is needed.
 
@@ -18,7 +18,7 @@ SD card/
     infinifusion.ini        settings
     README.md               this page
     install-manifest.json   list of installed files and their hashes
-    mods/                   your JSON mods, one folder each
+    mods/                   your mods, one folder each
     logs/                   log files
 ```
 
@@ -33,11 +33,17 @@ SD card/
 
 ## Use
 
-1. Put each JSON mod folder (the one with `mod.json` inside) in
+1. Put each mod folder (the one with `mod.json`, `main.lua` or both inside) in
    `sd:/infinifusion/mods/`.
 2. Start the game normally from the HOME menu.
 
 The JSON mod format is described in `MOD-FORMAT.md`, which comes with this package.
+
+A mod can also come with a `main.lua` file: that part is a script that reacts to
+the game while you play. It goes in the same mod folder and loads when the game
+starts. Changes to a `main.lua` need a restart. To turn off a
+mod's script without removing the mod, list only the scripts you want in
+`LuaMods` in `infinifusion.ini`.
 
 With `HotReload=true` (the default), Infinifusion notices when a mod's files
 change while the game runs and applies them. There is no reload key on Switch.
@@ -51,8 +57,6 @@ has already loaded; some changes show only after you reopen a menu, enter a new
 area or restart the game.
 
 Logs are written to `sd:/infinifusion/logs/`.
-
-This package loads JSON mods only.
 
 ## Uninstall
 

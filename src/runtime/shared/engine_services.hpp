@@ -1,6 +1,11 @@
 #pragma once
+#include "game/constants.hpp"
+#include "game/facts.hpp"
+#include "game/stat_items.hpp"
+#include "game/unit_cap.hpp"
 #include "host/api_host.hpp"
 #include "unreal/function_dispatch.hpp"
+#include "unreal/function_hooks.hpp"
 #include "unreal/game_services.hpp"
 #include "unreal/message_definition_provider.hpp"
 #include "unreal/object_inspection.hpp"
@@ -11,6 +16,8 @@
 #include <array>
 #include <atomic>
 #include <map>
+#include <optional>
+#include <span>
 #include <set>
 #include <string>
 #include <vector>
@@ -42,6 +49,17 @@ public:
     unreal::ObjectPropertyProvider& objects() noexcept { return *objects_; }
     unreal::ObjectInspectionProvider& inspection() noexcept { return *inspection_; }
 
+    void enable_unit_caps();
+
+    std::optional<game::UnitCapProvider::Caps> party_caps(bool game_big_cap, std::span<const std::int32_t> skills,
+                                                          game::Facts&);
+
+    void enable_stat_item_limits();
+
+    game::StatItemLimit::Limits stat_item_limits(game::StatItemLimit::Unit, std::int32_t demon);
+
+    void enable_capacities(std::span<const game::CapacitySites>, game::code_sites::Replace replace);
+
     std::string take_tick_phases();
 
 private:
@@ -67,6 +85,8 @@ private:
     void refresh_package_folders();
     void register_localized_packages();
     void drain_loaded_objects(std::chrono::steady_clock::time_point deadline);
+    void report_unit_caps();
+    void published_records(std::string_view asset, std::span<const std::uint32_t> table_records) noexcept;
     host::Host& host_;
     unreal::ReflectionBindings& bindings_;
     unreal::ValueOperations& values_;
@@ -99,6 +119,7 @@ private:
     unreal::TableDefinitions tables_;
     unreal::MessageDefinitions messages_;
     std::unique_ptr<unreal::MmiSourcePublisher> mmi_;
+    unreal::FunctionHooks hooks_;
     std::uint64_t frame_{};
     bool boundary_active_{}, ready_{};
     std::chrono::steady_clock::time_point next_certification_{};
@@ -112,6 +133,21 @@ private:
     std::uint64_t localized_waits_{};
     std::chrono::steady_clock::time_point next_localized_attempt_{};
     std::array<std::atomic<std::uint64_t>, PhaseCount> phase_max_us_{};
+    std::shared_ptr<game::UnitCapProvider> unit_caps_;
+    std::atomic<const game::UnitCapProvider*> unit_caps_ptr_{};
+    std::uint64_t unit_cap_generation_{};
+    struct Capacities {
+        struct Bound {
+            game::CapacitySites binding;
+            std::uint32_t value;
+            bool uncertain{};
+        };
+        std::vector<Bound> bound;
+        game::code_sites::Replace replace;
+    };
+    std::unique_ptr<Capacities> capacities_;
+    std::atomic<Capacities*> capacities_ptr_{};
+    std::set<const game::Capacity*> capacity_missing_logged_;
 };
 
 }

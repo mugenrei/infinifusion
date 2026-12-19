@@ -182,6 +182,7 @@ struct MmiSourcePublisher::Impl {
 
     std::unordered_set<void*> serial_quarantined;
     std::uint64_t applications{};
+    Published published;
 
     Impl(ReflectionBindings& b, EngineAllocator& a, ObjectSerialOperation& s, PublicationContext& p)
         : bindings(b), allocator(a), serials(s), publication(p) {}
@@ -410,6 +411,8 @@ struct MmiSourcePublisher::Impl {
                     " before_hash=" + std::to_string(materialization.before_hash) + " after_hash=" +
                     std::to_string(materialization.after_hash) + " elapsed_us=" + std::to_string(elapsed) +
                     " readback=" + (result == TbcrPublication::Unchanged ? "unchanged" : "matched"));
+            if (published && materialization.cleanup_certain)
+                published(path, materialization.table_records);
             return result;
         } catch (const std::exception& error) {
             copy_materialization();
@@ -434,6 +437,10 @@ MmiSourcePublisher::MmiSourcePublisher(ReflectionBindings& bindings, EngineAlloc
     : impl_(std::make_unique<Impl>(bindings, allocator, serials, publication)) {}
 
 MmiSourcePublisher::~MmiSourcePublisher() = default;
+
+void MmiSourcePublisher::on_published(Published listener) {
+    impl_->published = std::move(listener);
+}
 
 TbcrPublication MmiSourcePublisher::observe(void* object, bool fresh_source) noexcept {
     try {

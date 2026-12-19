@@ -93,6 +93,10 @@ template <std::size_t N> void text_copy(char (&destination)[N], std::string_view
     destination[count] = 0;
 }
 
+template <std::size_t N> void path_copy(char (&destination)[N], std::string_view source) {
+    text_copy(destination, source.size() < N ? source : std::string_view{});
+}
+
 std::span<const uint8_t> copied_payload(const core::Value& value) {
     const std::string* text{};
     if (value.kind() == core::ValueKind::String)
@@ -113,6 +117,53 @@ void copy_payload(const IF_CopyBuffer* output, std::span<const uint8_t> payload)
     if (!payload.empty())
         std::memcpy(output->data, payload.data(), payload.size());
 }
+
+IF_ReadResult copied_metadata(const core::Value& value) {
+    IF_ReadResult copied{};
+    copied.size = sizeof(copied);
+    copied.kind = static_cast<uint32_t>(value.kind());
+    copied.payload_size = copied_payload(value).size();
+    switch (value.kind()) {
+    case core::ValueKind::Boolean:
+        copied.unsigned_value = value.as_bool();
+        break;
+    case core::ValueKind::SignedInteger:
+        copied.signed_value = value.as_signed();
+        break;
+    case core::ValueKind::UnsignedInteger:
+        copied.unsigned_value = value.as_unsigned();
+        break;
+    case core::ValueKind::Float:
+        copied.float_value = value.as_float();
+        break;
+    case core::ValueKind::String:
+    case core::ValueKind::EnumSymbol:
+    case core::ValueKind::Bytes:
+        break;
+    }
+    return copied;
+}
+
+struct CallbackContext {
+    IF_Context id;
+    IF_Owner owner;
+    CallbackFrame* frame;
+    std::map<std::string, core::Value, std::less<>> writes;
+    CallbackContext* previous;
+    static thread_local CallbackContext* current;
+    CallbackContext(IF_Context handle, IF_Owner caller, CallbackFrame* call)
+        : id(handle), owner(caller), frame(call), previous(current) {
+        current = this;
+    }
+    ~CallbackContext() { current = previous; }
+    static CallbackContext* find(IF_Context handle) {
+        for (auto* context = current; context; context = context->previous)
+            if (context->id == handle)
+                return context;
+        return nullptr;
+    }
+};
+thread_local CallbackContext* CallbackContext::current{};
 template <class Function> uint32_t guarded(Function&& function) noexcept {
     try {
         return function();
@@ -144,7 +195,7 @@ struct Host::Impl {
         std::optional<core::Value> read_value;
     };
     struct Work {
-        enum Kind { Submit, Read, Remove, Disable, Resume, Catalog, ObjectSearch, Invoke, Capture } kind{};
+        enum Kind { Submit, Read, Remove, Disable, Resume, Catalog, ObjectSearch, Invoke, Capture, Reflection } kind{};
         std::shared_ptr<Request> request;
         core::PatchSet set;
         std::vector<core::CatalogEntry> catalog;
@@ -161,6 +212,7 @@ struct Host::Impl {
         core::Error fault_error;
 #ifdef INFINIFUSION_DEVELOPMENT
         CaptureQuery capture_query;
+        ReflectionQuery reflection_query;
 #endif
     };
     struct Property {
@@ -194,6 +246,7 @@ struct Host::Impl {
     std::map<IF_Owner, std::string> owner_ids;
     std::set<IF_Owner> disabling_owners;
     std::set<std::string> providers;
+    std::set<std::string, std::less<>> logical;
     struct Event {
         IF_Event header{sizeof(IF_Event)};
         std::string asset;
@@ -204,6 +257,33 @@ struct Host::Impl {
     };
     std::map<IF_Owner, Subscription> subscriptions;
     uint64_t next_event = 1;
+
+    struct Callback {
+        IF_Callback id{};
+        IF_Owner owner{};
+        std::string point, target;
+        IF_CallbackFunction function{};
+        void* user_data{};
+        int32_t priority{};
+        std::string ordering_key, owner_id;
+        std::atomic<bool> active{true};
+        std::atomic<uint32_t> failures{};
+    };
+
+    using CallbackList = std::vector<std::shared_ptr<Callback>>;
+    using CallbackTable = std::map<std::string, std::map<std::string, CallbackList, std::less<>>, std::less<>>;
+    std::mutex callback_mutex;
+    CallbackList callbacks;
+    std::shared_ptr<const CallbackTable> table;
+    std::deque<std::string> callback_logs;
+    std::atomic<std::size_t> callback_count{};
+    std::atomic<std::uint64_t> callback_generation{};
+    std::atomic<bool> dispatch_open{};
+    std::set<std::string, std::less<>> available_services;
+    std::map<std::string, bool, std::less<>> callback_points{{"infinifusion.tick", false}};
+    IF_Callback next_callback = 1;
+    std::atomic<IF_Context> next_context{1};
+    std::map<IF_Owner, std::pair<int32_t, std::string>> owner_order;
     std::shared_ptr<GameServices> game_services;
 #ifdef INFINIFUSION_DEVELOPMENT
     std::shared_ptr<CaptureService> capture_service;
@@ -250,7 +330,8 @@ struct Host::Impl {
             if (us <= 8000)
                 return;
             static constexpr const char* kinds[] = {"submit",  "read",          "remove", "disable", "resume",
-                                                    "catalog", "object_search", "invoke", "capture"};
+                                                    "catalog", "object_search", "invoke", "capture",
+                                                    "reflection"};
             try {
                 impl.log("API PERF-WARN work=" + std::string(kinds[kind]) + " owner=" + std::to_string(owner) +
                          " us=" + std::to_string(us));
@@ -278,16 +359,23 @@ struct Host::Impl {
         }
     }
 
+    std::size_t unrestored_definition(const core::PatchSet& patch) const {
+        for (std::size_t i = 0; i < patch.assignments.size(); ++i)
+            if (patch.assignments[i].restore_policy == core::RestorePolicy::NoRestore &&
+                logical.contains(patch.assignments[i].locator.provider))
+                return i + 1;
+        return 0;
+    }
     std::vector<std::string_view> periodic_providers() const {
         std::vector<std::string_view> result;
         for (const auto& provider : providers)
-            if (provider != "smtvv.tbcr" && provider != "unreal.table_definition" &&
-                provider != "unreal.message_definition")
+            if (!logical.contains(provider))
                 result.push_back(provider);
         return result;
     }
     static bool game_work(Work::Kind kind) {
-        return kind == Work::ObjectSearch || kind == Work::Invoke || kind == Work::Capture;
+        return kind == Work::ObjectSearch || kind == Work::Invoke || kind == Work::Capture ||
+               kind == Work::Reflection;
     }
     static bool query_work(Work::Kind kind) {
         return game_work(kind) || kind == Work::Read || kind == Work::Resume;
@@ -340,13 +428,14 @@ struct Host::Impl {
         else if (!ready)
             error = core::make_error(core::ErrorCode::NotReady, "runtime unavailable at execution");
 #ifdef INFINIFUSION_DEVELOPMENT
-        else if (work.kind == Work::Capture) {
+        else if (work.kind == Work::Capture || work.kind == Work::Reflection) {
             try {
                 if (!capture)
                     error =
                         core::make_error(core::ErrorCode::CapabilityUnavailable, "capture is not installed");
                 else {
-                    auto result = capture->capture(work.capture_query, deadline);
+                    auto result = work.kind == Work::Capture ? capture->capture(work.capture_query, deadline)
+                                                             : capture->reflect(work.reflection_query, deadline);
                     if (!result)
                         error = result.error();
                     else {
@@ -470,6 +559,7 @@ struct Host::Impl {
                     disabling_owners.erase(owner);
                     throw;
                 }
+                retire_owner_callbacks(owner);
             } else
                 queue.push_back(std::move(work));
         } catch (...) {
@@ -533,10 +623,7 @@ struct Host::Impl {
         release_internal(property.ack_request, true);
     }
     uint32_t queue_edit(Property& property, core::Value value, uint32_t flags, uint64_t revision) {
-        if ((property.target.provider == "smtvv.tbcr" ||
-             property.target.provider == "unreal.table_definition" ||
-             property.target.provider == "unreal.message_definition") &&
-            (flags & IF_NO_RESTORE))
+        if (logical.contains(property.target.provider) && (flags & IF_NO_RESTORE))
             return IF_INVALID_ARGUMENT;
         Work work;
         work.kind = Work::Submit;
@@ -567,6 +654,92 @@ struct Host::Impl {
         property.flags = flags;
         property.deferred = false;
         property.state.edit = requests.at(request)->summary;
+        return IF_OK;
+    }
+
+    void publish_callbacks() {
+        auto next = std::make_shared<CallbackTable>();
+        for (const auto& callback : callbacks)
+            (*next)[callback->point][callback->target].push_back(callback);
+        table = std::move(next);
+        callback_count = callbacks.size();
+        callback_generation.fetch_add(1, std::memory_order_release);
+    }
+    void retire_owner_callbacks(IF_Owner owner) {
+        std::scoped_lock lock(callback_mutex);
+        const auto removed = std::erase_if(callbacks, [&](const auto& callback) {
+            if (callback->owner != owner)
+                return false;
+            callback->active = false;
+            return true;
+        });
+        if (!removed)
+            return;
+        publish_callbacks();
+        log("API callbacks withdrawn owner=" + std::to_string(owner) + " count=" + std::to_string(removed));
+    }
+
+    bool complete_read(Request& request, const core::Result<core::ReadResult>& result) {
+        if (!result) {
+            request.summary.error = static_cast<uint32_t>(result.error().code);
+            request.summary.state = result.error().code == core::ErrorCode::NotReady ? IF_WAITING_RUNTIME
+                                    : result.error().code == core::ErrorCode::NotFound ? IF_WAITING_TARGET
+                                                                                       : IF_REJECTED;
+            text_copy(request.summary.message, result.error().message);
+            const bool retry =
+                request.summary.state == IF_WAITING_RUNTIME || request.summary.state == IF_WAITING_TARGET;
+            request.summary.settled = !retry;
+            request.summary.pending_count = retry ? 1u : 0u;
+            return retry;
+        }
+        auto copied = copied_metadata(result->value);
+        copied.object_index = result->region.identity.object_index;
+        copied.object_serial = result->region.identity.object_serial;
+        copied.identity_tracking = static_cast<uint32_t>(result->region.identity_tracking);
+        copied.restorable = result->region.restorable;
+        path_copy(copied.canonical_path, result->region.canonical_path);
+        request.read = copied;
+        request.read_value = result->value;
+        request.summary.state = IF_COMPLETED;
+        request.summary.settled = 1;
+        request.summary.error = IF_OK;
+        request.summary.pending_count = 0;
+        request.summary.message[0] = 0;
+        return false;
+    }
+
+    uint32_t run_now(Host* host, Work work, IF_Request* output, std::unique_lock<std::timed_mutex>& lock) {
+        if (!output)
+            return IF_INVALID_ARGUMENT;
+        const auto owner = work.request->owner;
+        if (!owners.contains(owner) || !owners.at(owner) || disabling_owners.contains(owner))
+            return IF_STALE_TOKEN;
+        if (faulted)
+            return IF_FAULT_ERROR;
+        if (!ready)
+            return IF_NOT_READY;
+        if (next_request == std::numeric_limits<IF_Request>::max())
+            return IF_LIMIT_EXCEEDED;
+        auto& request = *work.request;
+        request.id = next_request++;
+        request.summary.size = sizeof(IF_Status);
+        request.summary.state = IF_ACCEPTED;
+        requests.emplace(request.id, work.request);
+        *output = request.id;
+        ExecutorContext context(host);
+
+        context.logical_ready =
+            !definitions_dirty &&
+            std::none_of(queue.begin(), queue.end(), [](const auto& item) { return !query_work(item.kind); });
+        request.summary.observed = 1;
+        if (work.kind == Work::Read) {
+            if (complete_read(request, engine.read(owner, work.target, work.path))) {
+                request.summary.state = IF_REJECTED;
+                request.summary.settled = 1;
+                request.summary.pending_count = 0;
+            }
+        } else
+            execute_game(work, std::chrono::steady_clock::time_point::max(), &lock);
         return IF_OK;
     }
     void retire_owner_properties(IF_Owner owner) {
@@ -685,6 +858,7 @@ uint32_t IF_CALL register_owner(const IF_OwnerInfo* info, IF_Owner* output) {
         *output = result.value();
         host->owners[*output] = true;
         host->owner_ids[*output] = copy_string(info->id);
+        host->owner_order[*output] = {info->priority, copy_string(info->ordering_key)};
         host->log("API owner registered token=" + std::to_string(*output) + " id=" + host->owner_ids[*output]);
         return IF_OK;
     });
@@ -707,11 +881,6 @@ core::PatchSet copy_patch(const IF_PatchSet* input, std::size_t* at = nullptr) {
             throw std::invalid_argument("invalid assignment/patch flags");
         core::Assignment assignment;
         assignment.locator = copy_target(source.target);
-        if ((assignment.locator.provider == "smtvv.tbcr" ||
-             assignment.locator.provider == "unreal.table_definition" ||
-             assignment.locator.provider == "unreal.message_definition") &&
-            (source.flags & IF_NO_RESTORE))
-            throw std::invalid_argument("TBCR definitions require logical restoration");
         auto path = core::PropertyPath::parse(copy_string(source.property));
         if (!path)
             throw std::invalid_argument(path.error().message);
@@ -741,6 +910,8 @@ uint32_t IF_CALL submit(IF_Owner owner, const IF_PatchSet* input, IF_Request* ou
         work.request->owner = owner;
         work.set = copy_patch(input);
         std::scoped_lock lock(host->mutex);
+        if (host->unrestored_definition(work.set))
+            return IF_INVALID_ARGUMENT;
         return host->enqueue(std::move(work), output);
     });
 }
@@ -783,25 +954,40 @@ uint32_t IF_CALL catalog_publish(IF_Owner controller, const IF_Catalog* input, I
             work.catalog.push_back(std::move(entry));
         }
         std::scoped_lock lock(host->mutex);
+        for (std::size_t i = 0; i < work.catalog.size(); ++i)
+            if (const auto at = host->unrestored_definition(work.catalog[i].patch)) {
+                work.fault = {static_cast<uint32_t>(i + 1), at};
+                work.fault_error = core::make_error(core::ErrorCode::InvalidArgument,
+                                                    "catalog member " + work.catalog[i].owner.id +
+                                                        ": logical definitions require restoration");
+                work.catalog.clear();
+                break;
+            }
         return host->enqueue(std::move(work), output);
     });
 }
+
+uint32_t read_work(IF_Owner owner, const IF_Target* target, IF_String property, Host::Impl::Work& work) {
+    if (!target)
+        return IF_INVALID_ARGUMENT;
+    work.kind = Host::Impl::Work::Read;
+    work.request = std::make_shared<Host::Impl::Request>();
+    work.request->owner = owner;
+    work.target = copy_target(*target);
+    auto path = core::PropertyPath::parse(copy_string(property));
+    if (!path)
+        return static_cast<uint32_t>(path.error().code);
+    work.path = std::move(path.value());
+    return IF_OK;
+}
 uint32_t IF_CALL read(IF_Owner owner, const IF_Target* target, IF_String property, IF_Request* output) {
     return guarded([&]() -> uint32_t {
-        if (!target)
-            return IF_INVALID_ARGUMENT;
         auto* host = get();
         if (!host)
             return IF_NOT_READY;
         Host::Impl::Work work;
-        work.kind = Host::Impl::Work::Read;
-        work.request = std::make_shared<Host::Impl::Request>();
-        work.request->owner = owner;
-        work.target = copy_target(*target);
-        auto path = core::PropertyPath::parse(copy_string(property));
-        if (!path)
-            return static_cast<uint32_t>(path.error().code);
-        work.path = std::move(path.value());
+        if (const auto error = read_work(owner, target, property, work))
+            return error;
         std::scoped_lock lock(host->mutex);
         return host->enqueue(std::move(work), output);
     });
@@ -861,30 +1047,36 @@ bool valid_import_object(std::string_view text, bool property_paths) {
     }
     return true;
 }
+
+uint32_t invoke_work(IF_Owner owner, const IF_InvokeSpec* input, Host::Impl::Work& work) {
+    if (!input || input->size != sizeof(*input) || (input->flags & ~IF_INVOKE_EXPECT_IDENTITY))
+        return IF_INVALID_ARGUMENT;
+    work.kind = Host::Impl::Work::Invoke;
+    work.request = std::make_shared<Host::Impl::Request>();
+    work.request->owner = owner;
+    work.call = {input->flags,
+                 copy_target(input->target),
+                 copy_string(input->function),
+                 copy_string(input->arguments),
+                 input->expected_object_index,
+                 input->expected_object_serial,
+                 copy_string(input->expected_properties)};
+    const auto& call = work.call;
+    if (call.target.provider != "unreal.object" || call.target.target.empty() || call.function.empty())
+        return IF_INVALID_ARGUMENT;
+    if (!valid_import_object(call.arguments, false) ||
+        !valid_import_object(call.expected_properties, true))
+        return IF_INVALID_ARGUMENT;
+    return IF_OK;
+}
 uint32_t IF_CALL invoke(IF_Owner owner, const IF_InvokeSpec* input, IF_Request* output) {
     return guarded([&]() -> uint32_t {
-        if (!input || input->size != sizeof(*input) || (input->flags & ~IF_INVOKE_EXPECT_IDENTITY))
-            return IF_INVALID_ARGUMENT;
         auto* host = get();
         if (!host)
             return IF_NOT_READY;
         Host::Impl::Work work;
-        work.kind = Host::Impl::Work::Invoke;
-        work.request = std::make_shared<Host::Impl::Request>();
-        work.request->owner = owner;
-        work.call = {input->flags,
-                     copy_target(input->target),
-                     copy_string(input->function),
-                     copy_string(input->arguments),
-                     input->expected_object_index,
-                     input->expected_object_serial,
-                     copy_string(input->expected_properties)};
-        const auto& call = work.call;
-        if (call.target.provider != "unreal.object" || call.target.target.empty() || call.function.empty())
-            return IF_INVALID_ARGUMENT;
-        if (!valid_import_object(call.arguments, false) ||
-            !valid_import_object(call.expected_properties, true))
-            return IF_INVALID_ARGUMENT;
+        if (const auto error = invoke_work(owner, input, work))
+            return error;
         std::scoped_lock lock(host->mutex);
         return host->enqueue(std::move(work), output);
     });
@@ -914,6 +1106,22 @@ uint32_t IF_CALL capture(IF_Owner owner, const IF_CaptureQuery* input, IF_Reques
                               true};
         if (work.capture_query.object.empty())
             return IF_INVALID_ARGUMENT;
+        std::scoped_lock lock(host->mutex);
+        return host->enqueue(std::move(work), output);
+    });
+}
+uint32_t IF_CALL reflection_dump(IF_Owner owner, const IF_ReflectionQuery* input, IF_Request* output) {
+    return guarded([&]() -> uint32_t {
+        if (!input || input->size != sizeof(*input) || input->flags || !input->scan_limit || !input->result_limit)
+            return IF_INVALID_ARGUMENT;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        Host::Impl::Work work;
+        work.kind = Host::Impl::Work::Reflection;
+        work.request = std::make_shared<Host::Impl::Request>();
+        work.request->owner = owner;
+        work.reflection_query = {input->start_index, input->scan_limit, input->result_limit};
         std::scoped_lock lock(host->mutex);
         return host->enqueue(std::move(work), output);
     });
@@ -1139,9 +1347,7 @@ uint32_t set_property_locked(Host::Impl& host, Host::Impl::Property& property, c
         return IF_NOT_FINITE;
     if (property.state.removing)
         return IF_NOT_READY;
-    const bool definition = property.target.provider == "smtvv.tbcr" ||
-                            property.target.provider == "unreal.table_definition" ||
-                            property.target.provider == "unreal.message_definition";
+    const bool definition = host.logical.contains(property.target.provider);
 
     if (!definition && !property.state.has_initial && property.state.read_state == IF_REJECTED)
         return property.state.read_error;
@@ -1398,8 +1604,18 @@ uint32_t IF_CALL capabilities(IF_Capability* out, uint32_t capacity, uint32_t* c
              operational && game.invoke},
 #ifdef INFINIFUSION_DEVELOPMENT
             {"unreal.capture", 0, operational && static_cast<bool>(host->capture_service)},
+            {"unreal.reflection.dump", 0, operational && static_cast<bool>(host->capture_service)},
 #endif
             {"infinifusion.events", 0, !host->faulted},
+            {"infinifusion.callbacks", 0, !host->faulted},
+            {"infinifusion.tick", 0, operational},
+
+            {"unreal.function_hooks", 0, operational && host->available_services.contains("unreal.function_hooks")},
+
+            {"smtvv.unit_cap", 0, provider("smtvv.unit_cap")},
+
+            {"smtvv.stat_item_limit", 0,
+             operational && host->available_services.contains("smtvv.stat_item_limit")},
         };
         *count = static_cast<uint32_t>(std::size(entries));
         if (capacity < *count)
@@ -1502,6 +1718,140 @@ void IF_CALL log(IF_Owner owner, uint32_t level, IF_String message) {
         return IF_OK;
     });
 }
+uint32_t IF_CALL callback_register(IF_Owner owner, const IF_CallbackSpec* input, IF_Callback* output) {
+    return guarded([&]() -> uint32_t {
+        if (!input || !output || input->size != sizeof(*input) || input->flags || !input->function)
+            return IF_INVALID_ARGUMENT;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        auto callback = std::make_shared<Host::Impl::Callback>();
+        callback->owner = owner;
+        callback->point = copy_string(input->point);
+        callback->target = copy_string(input->target);
+        callback->function = input->function;
+        callback->user_data = input->user_data;
+        std::scoped_lock lock(host->mutex);
+        if (host->faulted)
+            return IF_FAULT_ERROR;
+        const auto order = host->owner_order.find(owner);
+        if (!host->owners.contains(owner) || !host->owners.at(owner) || host->disabling_owners.contains(owner) ||
+            order == host->owner_order.end())
+            return IF_STALE_TOKEN;
+        const auto point = host->callback_points.find(callback->point);
+        if (point == host->callback_points.end())
+            return IF_NOT_FOUND;
+        if (point->second == callback->target.empty())
+            return IF_INVALID_ARGUMENT;
+        if (host->next_callback == std::numeric_limits<IF_Callback>::max())
+            return IF_LIMIT_EXCEEDED;
+        callback->id = host->next_callback++;
+        callback->priority = order->second.first;
+        callback->ordering_key = order->second.second;
+        callback->owner_id = host->owner_ids.at(owner);
+        const auto key = [](const auto& item) {
+            return std::tie(item->priority, item->ordering_key, item->owner_id, item->id);
+        };
+        std::scoped_lock registry(host->callback_mutex);
+        host->callbacks.insert(std::upper_bound(host->callbacks.begin(), host->callbacks.end(), callback,
+                                                [&](const auto& a, const auto& b) { return key(a) < key(b); }),
+                               callback);
+        host->publish_callbacks();
+        *output = callback->id;
+        return IF_OK;
+    });
+}
+uint32_t IF_CALL callback_unregister(IF_Owner owner, IF_Callback id) {
+    return guarded([&]() -> uint32_t {
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        std::scoped_lock lock(host->callback_mutex);
+        const auto found = std::find_if(host->callbacks.begin(), host->callbacks.end(), [&](const auto& item) {
+            return item->id == id && item->owner == owner;
+        });
+        if (found == host->callbacks.end())
+            return IF_INVALID_HANDLE;
+        (*found)->active = false;
+        host->callbacks.erase(found);
+        host->publish_callbacks();
+        return IF_OK;
+    });
+}
+uint32_t IF_CALL context_get(IF_Context id, IF_String name, IF_ReadResult* output, const IF_CopyBuffer* payload) {
+    return guarded([&]() -> uint32_t {
+        if (!output || output->size != sizeof(*output))
+            return IF_INVALID_ARGUMENT;
+        auto* context = CallbackContext::find(id);
+        if (!context)
+            return IF_INVALID_HANDLE;
+        const auto key = copy_string(name);
+        std::optional<core::Value> value;
+        if (const auto written = context->writes.find(key); written != context->writes.end())
+            value = written->second;
+        else if (!context->frame)
+            return IF_NOT_FOUND;
+        else {
+            auto result = context->frame->get(key);
+            if (!result)
+                return static_cast<uint32_t>(result.error().code);
+            value = std::move(result.value());
+        }
+        *output = copied_metadata(*value);
+        const auto bytes = copied_payload(*value);
+        if (const auto error = copy_buffer_status(payload, bytes.size()))
+            return error;
+        copy_payload(payload, bytes);
+        return IF_OK;
+    });
+}
+uint32_t IF_CALL context_set(IF_Context id, IF_String name, const IF_Value* input) {
+    return guarded([&]() -> uint32_t {
+        if (!input)
+            return IF_INVALID_ARGUMENT;
+        auto* context = CallbackContext::find(id);
+        if (!context)
+            return IF_INVALID_HANDLE;
+        auto key = copy_string(name);
+        auto value = copy_value(*input);
+        if (!context->frame)
+            return IF_NOT_FOUND;
+        if (const auto error = context->frame->check(key, value); !error.ok())
+            return static_cast<uint32_t>(error.code);
+        context->writes.insert_or_assign(std::move(key), std::move(value));
+        return IF_OK;
+    });
+}
+uint32_t IF_CALL context_read(IF_Context id, const IF_Target* target, IF_String property, IF_Request* output) {
+    return guarded([&]() -> uint32_t {
+        auto* context = CallbackContext::find(id);
+        if (!context)
+            return IF_INVALID_HANDLE;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        Host::Impl::Work work;
+        if (const auto error = read_work(context->owner, target, property, work))
+            return error;
+        std::unique_lock lock(host->mutex);
+        return host->run_now(active_host.load(), std::move(work), output, lock);
+    });
+}
+uint32_t IF_CALL context_invoke(IF_Context id, const IF_InvokeSpec* input, IF_Request* output) {
+    return guarded([&]() -> uint32_t {
+        auto* context = CallbackContext::find(id);
+        if (!context)
+            return IF_INVALID_HANDLE;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        Host::Impl::Work work;
+        if (const auto error = invoke_work(context->owner, input, work))
+            return error;
+        std::unique_lock lock(host->mutex);
+        return host->run_now(active_host.load(), std::move(work), output, lock);
+    });
+}
 }
 
 Host::Host() : impl_(std::make_unique<Impl>()) {
@@ -1509,14 +1859,17 @@ Host::Host() : impl_(std::make_unique<Impl>()) {
     if (!tbcr_error.ok())
         throw std::logic_error(tbcr_error.message);
     impl_->providers.insert(std::string(impl_->tbcr->id()));
+    impl_->logical.insert(std::string(impl_->tbcr->id()));
     const auto table_error = impl_->engine.add_provider(impl_->tables);
     if (!table_error.ok())
         throw std::logic_error(table_error.message);
     impl_->providers.insert(std::string(impl_->tables->id()));
+    impl_->logical.insert(std::string(impl_->tables->id()));
     const auto message_error = impl_->engine.add_provider(impl_->messages);
     if (!message_error.ok())
         throw std::logic_error(message_error.message);
     impl_->providers.insert(std::string(impl_->messages->id()));
+    impl_->logical.insert(std::string(impl_->messages->id()));
     Host* expected = nullptr;
     if (!active_host.compare_exchange_strong(expected, this))
         throw std::logic_error("one API host per process");
@@ -1569,7 +1922,18 @@ IF_Api Host::api() const {
 #endif
             ,
             event_subscribe,
-            event_read};
+            event_read,
+#ifdef INFINIFUSION_DEVELOPMENT
+            reflection_dump,
+#else
+            nullptr,
+#endif
+            callback_register,
+            callback_unregister,
+            context_get,
+            context_set,
+            context_read,
+            context_invoke};
 }
 #ifdef INFINIFUSION_DEVELOPMENT
 void Host::set_capture_service(std::shared_ptr<CaptureService> service) {
@@ -1592,9 +1956,13 @@ void Host::set_publication_support(PublicationSupport support) {
 core::Error Host::add_provider(std::shared_ptr<core::Provider> provider) {
     std::scoped_lock lock(impl_->mutex);
     const std::string id = provider ? std::string(provider->id()) : "";
+    const bool logical = provider && provider->logical_definition();
     auto error = impl_->engine.add_provider(std::move(provider));
-    if (error.ok())
+    if (error.ok()) {
         impl_->providers.insert(id);
+        if (logical)
+            impl_->logical.insert(id);
+    }
     return error;
 }
 std::vector<core::TbcrPatchProvider::Definition> Host::tbcr_definitions() {
@@ -1664,6 +2032,7 @@ void Host::tbcr_observed(std::string_view asset, const IF_TbcrState& state) {
 void Host::set_runtime_ready(bool ready) {
     std::scoped_lock lock(impl_->mutex);
     impl_->ready = ready;
+    impl_->dispatch_open = ready && !impl_->faulted;
 }
 std::vector<std::string> Host::object_targets() {
     std::scoped_lock lock(impl_->mutex);
@@ -1711,6 +2080,7 @@ bool Host::notify_target(std::string_view provider, std::string_view target) {
 void Host::fault(std::string message) {
     std::scoped_lock lock(impl_->mutex);
     impl_->faulted = true;
+    impl_->dispatch_open = false;
     impl_->log("API FAULT: " + message);
     for (auto& [id, request] : impl_->requests) {
         (void)id;
@@ -1749,8 +2119,11 @@ void Host::log(std::string_view source, uint32_t level, std::string_view message
 void Host::drain_logs(const std::function<void(std::string_view)>& sink) {
     std::deque<std::string> logs;
     {
-        std::scoped_lock lock(impl_->mutex);
+        std::scoped_lock lock(impl_->mutex, impl_->callback_mutex);
         logs.swap(impl_->logs);
+        for (auto& line : impl_->callback_logs)
+            logs.push_back(std::move(line));
+        impl_->callback_logs.clear();
     }
     for (const auto& message : logs)
         sink(message);
@@ -1791,6 +2164,109 @@ TimingWindow Host::drain_timing() {
 void Host::executor_tick(std::chrono::steady_clock::time_point deadline,
                          std::chrono::steady_clock::time_point callback_start) {
     (void)executor_pass(deadline, callback_start, false);
+    dispatch("infinifusion.tick", {}, nullptr);
+}
+void Host::set_service(std::string id, bool available) {
+    std::scoped_lock lock(impl_->mutex);
+    if (available)
+        impl_->available_services.insert(std::move(id));
+    else
+        impl_->available_services.erase(id);
+}
+void Host::add_callback_point(std::string point, bool targeted) {
+    std::scoped_lock lock(impl_->mutex);
+    impl_->callback_points.insert_or_assign(std::move(point), targeted);
+}
+std::uint64_t Host::callback_generation() const noexcept {
+    return impl_->callback_generation.load(std::memory_order_acquire);
+}
+std::vector<std::string> Host::callback_targets(std::string_view point) {
+    std::shared_ptr<const Impl::CallbackTable> table;
+    {
+        std::scoped_lock lock(impl_->callback_mutex);
+        table = impl_->table;
+    }
+    std::vector<std::string> targets;
+    if (!table)
+        return targets;
+    if (const auto found = table->find(point); found != table->end())
+        for (const auto& [target, callbacks] : found->second)
+            targets.push_back(target);
+    return targets;
+}
+void Host::dispatch(std::string_view point, std::string_view target, CallbackFrame* frame) {
+    if (!impl_->callback_count.load(std::memory_order_relaxed) || !impl_->dispatch_open)
+        return;
+    std::shared_ptr<const Impl::CallbackTable> table;
+    {
+        std::scoped_lock lock(impl_->callback_mutex);
+        table = impl_->table;
+    }
+    if (!table)
+        return;
+    const auto at_point = table->find(point);
+    if (at_point == table->end())
+        return;
+    const auto found = at_point->second.find(target);
+    if (found == at_point->second.end())
+        return;
+    if (const auto* context = executor_context(this); context && context->locked) {
+
+        std::scoped_lock lock(impl_->callback_mutex);
+        impl_->callback_logs.push_back("API callback point " + std::string(point) +
+                                       " reached inside the executor; callbacks not run");
+        return;
+    }
+    for (const auto& callback : found->second) {
+        if (!callback->active)
+            continue;
+        const auto id = impl_->next_context.fetch_add(1);
+        const auto started = std::chrono::steady_clock::now();
+        uint32_t code{};
+        std::string commit_error;
+        {
+            CallbackContext context(id, callback->owner, frame);
+            try {
+                code = callback->function(id, callback->id, callback->user_data);
+            } catch (...) {
+                code = IF_INTERNAL;
+            }
+            for (auto it = context.writes.begin(); code == IF_OK && it != context.writes.end(); ++it)
+                if (auto error = frame->set(it->first, it->second); !error.ok()) {
+                    code = static_cast<uint32_t>(error.code);
+                    commit_error = " writing " + (it->first.empty() ? std::string("the result") : it->first) +
+                                   ": " + error.message;
+                }
+        }
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
+                                                                              started)
+                            .count();
+        if (code == IF_OK) {
+            callback->failures = 0;
+            if (us <= 8000)
+                continue;
+        }
+        std::scoped_lock lock(impl_->callback_mutex);
+        if (us > 8000)
+            impl_->callback_logs.push_back("API PERF-WARN callback=" + std::to_string(callback->id) +
+                                           " owner=" + callback->owner_id + " point=" + std::string(point) +
+                                           " us=" + std::to_string(us));
+        if (code == IF_OK)
+            continue;
+        const auto failures = ++callback->failures;
+        impl_->callback_logs.push_back(source_line(callback->owner_id, 2,
+                                                   "callback " + std::to_string(callback->id) + " at " +
+                                                       std::string(point) + " failed with error " +
+                                                       std::to_string(code) + commit_error +
+                                                       "; the game kept its own values"));
+        if (failures >= 3 && callback->active.exchange(false)) {
+            std::erase(impl_->callbacks, callback);
+            impl_->publish_callbacks();
+            impl_->callback_logs.push_back(source_line(callback->owner_id, 2,
+                                                       "callback " + std::to_string(callback->id) +
+                                                           " unregistered after failing 3 times in a row"));
+        }
+    }
 }
 bool Host::executor_definitions(std::chrono::steady_clock::time_point deadline) {
     return executor_pass(deadline, {}, true);
@@ -1918,56 +2394,9 @@ bool Host::executor_pass(std::chrono::steady_clock::time_point deadline,
         }
         request.summary.observed = 1;
         if (work.kind == Impl::Work::Read) {
-            auto result = impl_->engine.read(request.owner, work.target, work.path);
-            if (!result) {
-                request.summary.error = static_cast<uint32_t>(result.error().code);
-                request.summary.state = result.error().code == core::ErrorCode::NotReady ? IF_WAITING_RUNTIME
-                                        : result.error().code == core::ErrorCode::NotFound ? IF_WAITING_TARGET
-                                                                                           : IF_REJECTED;
-                text_copy(request.summary.message, result.error().message);
-                const bool retry =
-                    request.summary.state == IF_WAITING_RUNTIME || request.summary.state == IF_WAITING_TARGET;
-                request.summary.settled = !retry;
-                request.summary.pending_count = retry ? 1u : 0u;
-                if (retry && !request.released)
-                    impl_->queue.push_back(std::move(work));
-            } else {
-                const auto& value = result->value;
-                IF_ReadResult copied{};
-                copied.size = sizeof(copied);
-                copied.kind = static_cast<uint32_t>(result->value.kind());
-                copied.object_index = result->region.identity.object_index;
-                copied.object_serial = result->region.identity.object_serial;
-                copied.identity_tracking = static_cast<uint32_t>(result->region.identity_tracking);
-                copied.restorable = result->region.restorable;
-                text_copy(copied.canonical_path, result->region.canonical_path);
-                copied.payload_size = copied_payload(value).size();
-                switch (result->value.kind()) {
-                case core::ValueKind::Boolean:
-                    copied.unsigned_value = result->value.as_bool();
-                    break;
-                case core::ValueKind::SignedInteger:
-                    copied.signed_value = result->value.as_signed();
-                    break;
-                case core::ValueKind::UnsignedInteger:
-                    copied.unsigned_value = result->value.as_unsigned();
-                    break;
-                case core::ValueKind::Float:
-                    copied.float_value = result->value.as_float();
-                    break;
-                case core::ValueKind::String:
-                case core::ValueKind::EnumSymbol:
-                case core::ValueKind::Bytes:
-                    break;
-                }
-                request.read = copied;
-                request.read_value = result->value;
-                request.summary.state = IF_COMPLETED;
-                request.summary.settled = 1;
-                request.summary.error = IF_OK;
-                request.summary.pending_count = 0;
-                request.summary.message[0] = 0;
-            }
+            if (impl_->complete_read(request, impl_->engine.read(request.owner, work.target, work.path)) &&
+                !request.released)
+                impl_->queue.push_back(std::move(work));
             continue;
         }
         if (work.kind == Impl::Work::Resume) {
@@ -2033,8 +2462,7 @@ bool Host::executor_pass(std::chrono::steady_clock::time_point deadline,
     if ((definitions || impl_->dirty || impl_->definitions_dirty || periodic_due) && now < deadline &&
         (!definitions || processed == frontier)) {
         impl_->polling_idle = false;
-        constexpr std::array<std::string_view, 3> definition_providers{
-            "smtvv.tbcr", "unreal.table_definition", "unreal.message_definition"};
+        const std::vector<std::string_view> definition_providers(impl_->logical.begin(), impl_->logical.end());
         core::ReconcileReport report;
         report.active_operations = impl_->telemetry.active_operations;
         report.journal_bytes = impl_->telemetry.journal_bytes;
@@ -2134,7 +2562,7 @@ bool Host::executor_pass(std::chrono::steady_clock::time_point deadline,
                 copied.baseline_restore_skipped = operation.baseline_restore_skipped;
                 copied.drift_detected = operation.drift_detected;
                 text_copy(copied.message, operation.error.message);
-                text_copy(copied.canonical_path, operation.canonical_path);
+                path_copy(copied.canonical_path, operation.canonical_path);
                 request->operations.push_back(copied);
             }
             request->summary.error = static_cast<uint32_t>(result->error.code);

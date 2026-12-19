@@ -205,7 +205,8 @@ bool certified_game_thread(std::uint64_t base, const char** error) noexcept {
 
 }
 
-ObjectAccess::ObjectAccess(std::uint64_t main_base) noexcept : main_base_(main_base) {}
+ObjectAccess::ObjectAccess(std::uint64_t main_base, bool script_bodies) noexcept
+    : main_base_(main_base), script_bodies_(script_bodies) {}
 
 std::optional<unreal::ObjectRegistryView> ObjectAccess::registry() {
     const char* error = nullptr;

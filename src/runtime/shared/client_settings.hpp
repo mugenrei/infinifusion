@@ -17,6 +17,8 @@ struct CaptureSettings {
     bool include_empty_tables{}, write_raw_fallback{true}, export_script_message_assets{true},
         export_object_properties{true};
     std::uint32_t max_script_message_assets{}, max_object_exports{};
+
+    bool reflection_dump{};
 };
 
 struct ClientSettings {

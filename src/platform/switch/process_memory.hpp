@@ -26,5 +26,5 @@ struct CodePatch {
     bool alias_unmapped;
 };
 
-CodePatch replace_startup_code(u64 address, const u8* expected, const u8* replacement, unsigned size);
+CodePatch replace_code(u64 address, const u8* expected, const u8* replacement, unsigned size);
 }

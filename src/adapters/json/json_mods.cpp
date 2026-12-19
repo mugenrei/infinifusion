@@ -4,6 +4,7 @@
 #include "formats/json.hpp"
 #include "formats/tbcr_schema.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -431,6 +432,46 @@ bool load_mod(const std::filesystem::path& directory, const std::filesystem::pat
                         check.values.push_back(value(*parsed.value));
                         edit.writes.push_back(std::move(check));
                     }
+                mod.edits.push_back(std::move(edit));
+            }
+            continue;
+        }
+        if (type == "unit_cap") {
+            for (const auto& [key, ignored] : *patch.object())
+                if (key != "schema_version" && key != "asset_type" && key != "contributions")
+                    throw std::runtime_error("unknown/unsupported unit_cap patch field: " + key);
+            const auto* list = patch.find("contributions");
+            if (!list || !list->array())
+                throw std::runtime_error("unit_cap contributions must be array");
+            std::set<std::pair<std::string, std::string>> named;
+            for (const auto& item : *list->array()) {
+                if (!item.object())
+                    throw std::runtime_error(source + ": unit_cap contribution must be object");
+                const auto name = required(item, "name");
+                const auto stat = required(item, "stat");
+                const auto where = source + ": contribution[" + name + "]";
+                if (!named.emplace(stat, name).second)
+                    throw std::runtime_error(where + ": the same stat and name appear twice");
+                if (!item.find("amount") && !item.find("percent"))
+                    throw std::runtime_error(where + ": amount or percent is required");
+
+                static constexpr std::array<std::string_view, 2> keys{"amount", "percent"};
+                std::string rule;
+                for (const auto key : keys)
+                    if (const auto* input = item.find(std::string(key)))
+                        rule += (rule.empty() ? "" : ",") + std::string(key) + "=" + std::to_string(integer(*input));
+                for (const auto& [key, ignored] : *item.object())
+                    if (key != "name" && key != "stat" && std::find(keys.begin(), keys.end(), key) == keys.end())
+                        throw std::runtime_error(where + ": unknown field " + key +
+                                                 " (conditions are smtvv.unit_cap callbacks in Lua or native code)");
+                Edit edit;
+                edit.provider = "smtvv.unit_cap";
+                edit.object = stat;
+                edit.row = name;
+                edit.property = "Contribution";
+                edit.value.kind = IF_STRING;
+                edit.value.text = std::move(rule);
+                edit.provenance = where;
                 mod.edits.push_back(std::move(edit));
             }
             continue;
