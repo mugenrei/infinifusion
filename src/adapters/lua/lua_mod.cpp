@@ -14,6 +14,7 @@ extern "C" {
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace infinifusion::adapters {
@@ -501,6 +502,8 @@ struct LuaMod::Impl {
 
     std::recursive_mutex mutex;
     std::map<IF_Callback, int> callbacks;
+
+    std::map<IF_Callback, std::string> callback_errors;
 
     struct Context {
         Impl* mod;
@@ -1082,6 +1085,7 @@ struct LuaMod::Impl {
             return api_error(state, IF_INVALID_HANDLE, "unregister");
         const auto code = mod->api.callback_unregister(mod->owner, found->first);
         luaL_unref(state, LUA_REGISTRYINDEX, found->second);
+        mod->callback_errors.erase(found->first);
         mod->callbacks.erase(found);
         if (code != IF_OK)
             return api_error(state, code, "unregister");
@@ -1104,12 +1108,17 @@ struct LuaMod::Impl {
             lua_pushlightuserdata(mod->vm, mod);
             lua_pushinteger(mod->vm, found->second);
             lua_pushinteger(mod->vm, static_cast<lua_Integer>(handle));
-            if (lua_pcall(mod->vm, 3, 0, 0) == LUA_OK)
+            if (lua_pcall(mod->vm, 3, 0, 0) == LUA_OK) {
+                mod->callback_errors.erase(callback);
                 return IF_OK;
+            }
             const char* message = lua_type(mod->vm, -1) == LUA_TSTRING ? lua_tostring(mod->vm, -1)
                                                                        : "callback raised a non-string error";
             const std::string line = std::string("callback error: ") + message;
             lua_settop(mod->vm, top);
+            if (mod->callbacks.contains(callback) &&
+                std::exchange(mod->callback_errors[callback], line) == line)
+                return IF_INTERNAL;
             mod->api.log(mod->owner, 2, {line.data(), static_cast<uint32_t>(line.size())});
             return IF_INTERNAL;
         } catch (...) {

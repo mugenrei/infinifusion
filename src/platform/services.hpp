@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <type_traits>
 
 namespace infinifusion::platform {
@@ -38,6 +39,8 @@ private:
 };
 
 bool query_region(const void* address, MemoryRegion& region) noexcept;
+
+bool code_matches(std::uintptr_t address, std::span<const std::uint8_t> expected) noexcept;
 bool write_bytes_safely(void* destination, const std::uint8_t* source, std::size_t size) noexcept;
 
 template <class T> std::optional<T> safe_read(const void* source) noexcept {

@@ -49,7 +49,7 @@ public:
     unreal::ObjectPropertyProvider& objects() noexcept { return *objects_; }
     unreal::ObjectInspectionProvider& inspection() noexcept { return *inspection_; }
 
-    void enable_unit_caps();
+    void enable_unit_caps(std::span<const game::CodeSite> big_cap, game::code_sites::Replace replace);
 
     std::optional<game::UnitCapProvider::Caps> party_caps(bool game_big_cap, std::span<const std::int32_t> skills,
                                                           game::Facts&);
@@ -136,6 +136,11 @@ private:
     std::shared_ptr<game::UnitCapProvider> unit_caps_;
     std::atomic<const game::UnitCapProvider*> unit_caps_ptr_{};
     std::uint64_t unit_cap_generation_{};
+    std::span<const game::CodeSite> big_cap_sites_;
+    game::code_sites::Replace big_cap_replace_;
+    std::atomic<bool> big_cap_raised_{};
+    bool big_cap_failed_{};
+    game::UnitCapProvider::Caps reachable(game::UnitCapProvider::Caps);
     struct Capacities {
         struct Bound {
             game::CapacitySites binding;

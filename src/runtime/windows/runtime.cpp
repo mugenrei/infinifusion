@@ -985,7 +985,7 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
 
     {
         std::ostringstream identity;
-        identity << "Profile=" << infinifusion::runtime::profile_name << " version=1.1.0 API=0x" << std::hex
+        identity << "Profile=" << infinifusion::runtime::profile_name << " version=1.2.0 API=0x" << std::hex
                  << std::uppercase << std::setfill('0') << std::setw(8) << IF_API_VERSION
                  << " debug=" << (g_debug_logging ? "true" : "false");
         log_line("INFO", identity.str());
@@ -1126,8 +1126,12 @@ void run_impl(HMODULE self_module, DWORD bootstrap_thread_id, StartupAdmission* 
         if (!unite_parser_hook::install(*installed_api->runtime))
             log_line("WARN", "Unite table parser hook unavailable; a fresh fusion table is parsed without "
                              "republishing mod sources first");
+        constexpr std::span<const infinifusion::game::CodeSite> big_cap{unit_cap_hook::UnitCap::big_cap};
         if (unit_cap_hook::install(*installed_api->runtime))
-            installed_api->engine().enable_unit_caps();
+            installed_api->engine().enable_unit_caps(code_sites::certified(*installed_api->runtime, big_cap)
+                                                         ? big_cap
+                                                         : std::span<const infinifusion::game::CodeSite>{},
+                                                     code_sites::writer(*installed_api->runtime));
         else
             log_line("WARN", "Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
         if (stat_item_hook::install(*installed_api->runtime))

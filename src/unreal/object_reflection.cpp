@@ -212,6 +212,25 @@ std::vector<void*> ObjectReflection::functions(Observation& out, void* klass) {
     return result;
 }
 
+void* ObjectReflection::function_named(Observation& out, void* klass, std::string_view name) {
+    std::unordered_set<void*> seen;
+    const auto next = bindings_.reflection_layout().ufield_next;
+    const auto first = bindings_.reflection_layout().structure_children;
+    for (auto* current : hierarchy(out, klass)) {
+        for (auto* child = required<void*>(current, first); child; child = required<void*>(child, next)) {
+            if (!seen.insert(child).second)
+                fail(Code::LimitExceeded, "reflected UField function chain cycle/limit");
+            const auto record = bindings_.object(child);
+            if (!record)
+                fail(Code::ReadFailed, "reflected UField header unreadable");
+            if (reflected_name_equal(bindings_.name(record->name), name) &&
+                is_a(out, child, "/Script/CoreUObject.Function"))
+                return child;
+        }
+    }
+    return nullptr;
+}
+
 const PropertyMetadata& ObjectReflection::metadata(Observation& out, void* property) {
     const auto old = out.metadata.find(property);
     if (old != out.metadata.end())

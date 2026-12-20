@@ -73,10 +73,10 @@ std::string UnitCapProvider::format(const Contribution& rule) {
 
 UnitCapProvider::Caps UnitCapProvider::caps(const Inputs& in) {
     const auto cap = [](std::int64_t sum, std::int64_t percent) {
-        const auto held = [](std::int64_t value) { return std::clamp<std::int64_t>(value, game_minimum, game_maximum); };
+        const auto held = [](std::int64_t value) { return std::clamp<std::int64_t>(value, minimum, maximum); };
 
-        const auto base = held(party_cap + std::clamp<std::int64_t>(sum, -2 * game_maximum, 2 * game_maximum));
-        const auto factor = 100 + std::clamp<std::int64_t>(percent, -100, 100 * game_maximum);
+        const auto base = held(party_cap + std::clamp<std::int64_t>(sum, -2 * maximum, 2 * maximum));
+        const auto factor = 100 + std::clamp<std::int64_t>(percent, -100, 100 * maximum);
         auto value = base * factor / 100;
         if (value == base && factor > 100)
             ++value;

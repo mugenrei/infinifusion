@@ -58,7 +58,9 @@ end)
 
 The values are `hp_amount`, `hp_percent`, `mp_amount`, `mp_percent` (what gets
 added to 999) and `passive_hp_percent`, `passive_mp_percent` (read from the
-unit's skills). The game still does its own rounding.
+unit's skills). The game still does its own rounding. A cap can go up to 32767,
+the most a save holds. Above 9999 the status screen only shows the last four
+digits; the party and item lists show them all.
 
 **Stat items.** `smtvv.stat_item_limit` runs when an HP or MP item like Health
 Balm is used or previewed. `hp_limit` and `mp_limit` are where it stops
@@ -106,11 +108,38 @@ Arguments and outputs are text, the way Unreal writes them: `"801"`, `"True"`.
 Enum names keep their own quotes inside the string: `'"E_PLAYER_NAHOBINO"'`. A non-zero
 `error` means it failed; `message` says why.
 
+A call costs about 0.03 ms on a PC, up to 0.09 ms in very big classes. That's
+nothing once, but a menu can run your callback a hundred times in one frame. If
+you ask the game something in a callback, keep the answer for the rest of the
+frame:
+
+```lua
+local flag = "/Script/Project.BPL_EventFlag"
+local godborn -- nil until the game is asked this frame
+
+local function is_godborn(ctx)
+    if godborn == nil then
+        local outcome = ctx:invoke { object = flag, row = "defaults", class = flag,
+            name = "CheckEventFlagValue", arguments = { flag = "801" } }
+        if outcome.error ~= 0 then error(tostring(outcome.message)) end
+        godborn = outcome.value.outputs.ReturnValue == "True"
+    end
+    return godborn
+end
+
+-- in initialize:
+infinifusion.register("infinifusion.tick", function() godborn = nil end)
+```
+
+If something changes the answer mid-frame, clear it in a `post` hook on that
+function, before you use it again. When all runs of one callback take more than
+8 ms in a frame, the log says so with a `PERF-WARN` line.
+
 ## When it goes wrong
 
 An error in a callback is logged with your mod's id, and whatever it set is
-thrown away, so the game keeps its own value. Three errors in a row and that
-callback is switched off for the session. An error in `initialize` stops the
+thrown away, so the game keeps its own value. If it fails in three frames in a
+row, that callback is switched off for the session. An error in `initialize` stops the
 whole script.
 
 ## What's there

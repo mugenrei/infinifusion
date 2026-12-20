@@ -80,6 +80,8 @@ protected:
     bool is_a(Observation& out, void* object, std::string_view qualified);
     bool class_is_a(Observation& out, void* klass, std::string_view qualified);
     std::vector<void*> functions(Observation& out, void* klass);
+
+    void* function_named(Observation& out, void* klass, std::string_view name);
     const PropertyMetadata& metadata(Observation& out, void* property);
     const std::vector<void*>& field_chain(Observation& out, void* structure);
     void certify_field(Observation& out, void* field);

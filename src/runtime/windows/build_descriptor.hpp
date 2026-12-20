@@ -301,6 +301,9 @@ struct UnitCap {
     static constexpr std::array<std::uint8_t, 21> following{0x48, 0x89, 0x4C, 0x24, 0x08, 0x53, 0x55,
                                                             0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41,
                                                             0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x38};
+
+    static constexpr std::array<game::CodeSite, 1> big_cap{
+        {{0xAAF13A, 0, game::CodeSite::Encoding::X86Imm32, 1, 5, {0xB9, 0x0F, 0x27, 0x00, 0x00}}}};
 };
 
 namespace limit_999 {

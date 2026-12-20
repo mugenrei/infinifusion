@@ -1,6 +1,6 @@
-# Infinifusion 1.1 for Windows
+# Infinifusion 1.2 for Windows
 
-Infinifusion 1.1 lets you use JSON and Lua mods with Shin Megami Tensei V:
+Infinifusion 1.2 lets you use JSON and Lua mods with Shin Megami Tensei V:
 Vengeance. A JSON mod is a folder of text files that changes game data, such as
 names, stats or camera settings; a Lua mod adds rules that react to the game.
 Several mods can be active at once; if two change the same value, the one with
@@ -16,8 +16,8 @@ loader is needed.
    `SMT5V-Win64-Shipping.exe` there.
 3. If a `winmm.dll` is already in that folder, it belongs to another mod.
    Move it somewhere safe first. If it is from Infinifusion 0.9.0, replace it
-   and its `infinifusion.ini`: the settings have changed. If it is from 1.0.0,
-   replace it; your old `infinifusion.ini` still works and Lua mods load with it.
+   and its `infinifusion.ini`: the settings have changed. If it is from 1.0.0
+   or 1.1.0, replace it; your old `infinifusion.ini` still works and Lua mods load with it.
 4. Copy `winmm.dll` and `infinifusion.ini` from this
    package into `Project\Binaries\Win64`.
 

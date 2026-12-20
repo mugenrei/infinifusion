@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(infinifusion_switch VERSION 1.1.0 LANGUAGES C CXX ASM)
+project(infinifusion_switch VERSION 1.2.0 LANGUAGES C CXX ASM)
 
 if(NOT NINTENDO_SWITCH OR NOT NX_ELF2NSO_EXE)
     message(FATAL_ERROR "Configure with devkitPro's cmake/Switch.cmake toolchain")

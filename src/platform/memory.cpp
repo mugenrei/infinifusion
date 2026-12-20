@@ -104,6 +104,21 @@ bool query_region(const void* address, MemoryRegion& region) noexcept {
         cache.add(reinterpret_cast<std::uintptr_t>(address), region);
     return true;
 }
+bool code_matches(std::uintptr_t address, std::span<const std::uint8_t> expected) noexcept {
+    MemoryRegion region{};
+    if (!query_region(reinterpret_cast<const void*>(address), region) || !region.executable ||
+        address < region.base || address - region.base > region.size ||
+        expected.size() > region.size - (address - region.base))
+        return false;
+    std::array<std::uint8_t, 64> actual{};
+    for (std::size_t done = 0; done < expected.size(); done += actual.size()) {
+        const auto part = expected.subspan(done, std::min(actual.size(), expected.size() - done));
+        if (!safe_copy(reinterpret_cast<const void*>(address + done), actual.data(), part.size()) ||
+            !std::equal(part.begin(), part.end(), actual.begin()))
+            return false;
+    }
+    return true;
+}
 #ifdef INFINIFUSION_DEVELOPMENT
 std::uint64_t memory_queries() noexcept {
     return queries.load(std::memory_order_relaxed);

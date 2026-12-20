@@ -1,6 +1,6 @@
-# Infinifusion 1.1 for Switch
+# Infinifusion 1.2 for Switch
 
-Infinifusion 1.1 runs JSON and Lua mods for Shin Megami Tensei V: Vengeance on a
+Infinifusion 1.2 runs JSON and Lua mods for Shin Megami Tensei V: Vengeance on a
 Nintendo Switch. It needs a console running Atmosphere (it is installed under
 `atmosphere/contents` on the SD card) and the game at version 1.0.3, title ID
 `010069C01AB82000`. No other mod loader is needed.

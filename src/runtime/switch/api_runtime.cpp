@@ -130,14 +130,17 @@ void log_heap(std::string_view where) noexcept {
         asm volatile("yield" ::: "memory");
 }
 
+bool certified_sites(std::span<const game::CodeSite> sites) {
+    return std::all_of(sites.begin(), sites.end(), [](const auto& site) {
+        const auto* code = reinterpret_cast<const std::uint8_t*>(configured_base + site.rva);
+        return std::equal(code, code + site.size, site.original.begin());
+    });
+}
+
 std::vector<game::CapacitySites> certified_capacities() {
     std::vector<game::CapacitySites> out;
     for (const auto& binding : build::Capacity::bindings) {
-        const bool original = std::all_of(binding.sites.begin(), binding.sites.end(), [](const auto& site) {
-            const auto* code = reinterpret_cast<const std::uint8_t*>(configured_base + site.rva);
-            return std::equal(code, code + site.size, site.original.begin());
-        });
-        if (original)
+        if (certified_sites(binding.sites))
             out.push_back(binding);
         else
             log(std::string(binding.capacity->constant.name) + " code does not match this build; it stays " +
@@ -486,7 +489,10 @@ void admit_mounted_catalog(const char* mounted_name) noexcept {
         owned->module_loader = platform::switch_runtime::make_native_module_loader(configured_sdk);
 #endif
         if (unit_cap_ready.load(std::memory_order_acquire))
-            owned->engine().enable_unit_caps();
+            owned->engine().enable_unit_caps(certified_sites(build::UnitCap::big_cap)
+                                                 ? std::span<const game::CodeSite>{build::UnitCap::big_cap}
+                                                 : std::span<const game::CodeSite>{},
+                                             replace_code_site);
         else
             log("Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
         owned->engine().enable_capacities(certified_capacities(), replace_code_site);

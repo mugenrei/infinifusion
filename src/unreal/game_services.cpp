@@ -62,11 +62,7 @@ class GameServices final : public infinifusion::host::GameServices,
             throw answer.error;
         if (answer.json.find("\"ReturnValue\":\"True\"") == std::string::npos)
             fail(Code::TypeMismatch, "target does not implement " + interface_path);
-        for (auto* candidate : functions(out, interface->object))
-            if (infinifusion::unreal::reflected_name_equal(object_name_cached(out, candidate),
-                                                           std::string_view(path).substr(dot + 1)))
-                return candidate;
-        return nullptr;
+        return function_named(out, interface->object, std::string_view(path).substr(dot + 1));
     }
 
 public:
@@ -184,13 +180,7 @@ public:
             if (is_a(out, object, "/Script/CoreUObject.Class"))
                 fail(Code::TypeMismatch,
                      "invoke an object or existing class defaults, not the UClass itself");
-            void* function{};
-            for (auto* candidate : functions(out, identity.klass))
-                if (infinifusion::unreal::reflected_name_equal(object_name_cached(out, candidate),
-                                                               call.function)) {
-                    function = candidate;
-                    break;
-                }
+            auto* function = function_named(out, identity.klass, call.function);
 
             const bool from_interface = !function && call.function.starts_with('/');
             if (from_interface)

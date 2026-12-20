@@ -8,10 +8,10 @@ bool holds(const std::uint8_t* at, std::span<const std::uint8_t> bytes) noexcept
            std::equal(bytes.begin(), bytes.end(), current.begin());
 }
 
-bool certified(const Runtime& runtime, const infinifusion::game::CapacitySites& binding) noexcept {
+bool certified(const Runtime& runtime, std::span<const infinifusion::game::CodeSite> sites) noexcept {
     if (runtime.exe_timestamp != Capacity::Image::timestamp || runtime.image_size != Capacity::Image::image_size)
         return false;
-    return std::all_of(binding.sites.begin(), binding.sites.end(), [&](const auto& site) {
+    return std::all_of(sites.begin(), sites.end(), [&](const auto& site) {
         return site.rva + site.size <= runtime.image_size &&
                holds(runtime.image_base + site.rva, site.original_bytes());
     });
@@ -36,7 +36,7 @@ infinifusion::game::code_sites::Replace writer(const Runtime& runtime) {
 std::vector<infinifusion::game::CapacitySites> certified_bindings(const Runtime& runtime) {
     std::vector<infinifusion::game::CapacitySites> out;
     for (const auto& binding : Capacity::bindings) {
-        if (certified(runtime, binding))
+        if (certified(runtime, binding.sites))
             out.push_back(binding);
         else
             log_line("WARN", std::string(binding.capacity->constant.name) +

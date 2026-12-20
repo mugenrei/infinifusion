@@ -90,18 +90,6 @@ void process_internal(void* context, void* stack, void* result) {
     unreal::run_script_function(context, stack, result, &infinifusion_switch_script_body_trampoline);
 }
 
-template <std::size_t N> bool matches_code(u64 address, const std::array<u8, N>& expected) noexcept {
-    platform::MemoryRegion region{};
-    std::uint32_t error{};
-    if (!platform::query_memory(reinterpret_cast<const void*>(address), region, error) ||
-        !region.executable || address < region.base || address - region.base > region.size ||
-        N > region.size - (address - region.base))
-        return false;
-    std::array<u8, N> actual{};
-    return platform::safe_copy(reinterpret_cast<const void*>(address), actual.data(), N) &&
-           actual == expected;
-}
-
 template <std::size_t N>
 platform::switch_runtime::CodePatch install(u64 main_base, u64 rva, const std::array<u8, N>& prefix,
                                             u64 callback, u64& resume) {
@@ -110,7 +98,7 @@ platform::switch_runtime::CodePatch install(u64 main_base, u64 rva, const std::a
     if (!main_base || (main_base & 4095) || main_base > std::numeric_limits<u64>::max() - rva - N)
         return {0xf001, false, true, true};
     const auto entry = main_base + rva;
-    if (!matches_code(entry, prefix))
+    if (!platform::code_matches(entry, prefix))
         return {0xf001, false, true, true};
 
     u8 replacement[displaced_size]{0x50, 0x00, 0x00, 0x58, 0x00, 0x02, 0x1f, 0xd6};
@@ -129,7 +117,7 @@ platform::switch_runtime::CodePatch install_component_copy_observer(u64 main_bas
 }
 
 platform::switch_runtime::CodePatch install_unit_cap_hook(u64 main_base) {
-    if (!main_base || !matches_code(main_base + build::Facts::passive_record_rva, build::Facts::passive_record))
+    if (!main_base || !platform::code_matches(main_base + build::Facts::passive_record_rva, build::Facts::passive_record))
         return {0xf001, false, true, true};
     g_main_base = main_base;
     return install(main_base, build::UnitCap::entry_rva, build::UnitCap::entry_prefix,

@@ -1,6 +1,7 @@
 #pragma once
 #include "core/provider.hpp"
 #include "core/result.hpp"
+#include "game/constants.hpp"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -10,7 +11,8 @@ namespace infinifusion::game {
 
 class UnitCapProvider final : public core::Provider {
 public:
-    static constexpr std::int32_t party_cap = 999, game_maximum = 9999, game_minimum = 1;
+    static constexpr std::int32_t party_cap = 999, maximum = 32767, minimum = 1;
+    static constexpr GameConstant big_cap{"Unit stat larger cap", 9999, 9999, maximum};
     static constexpr std::string_view point = "smtvv.unit_cap";
     struct Contribution {
         std::string stat, name;

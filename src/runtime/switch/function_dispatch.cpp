@@ -1,24 +1,10 @@
 #include "runtime/switch/engine_bindings.hpp"
 #include "runtime/switch/build_descriptor.hpp"
 #include "platform/services.hpp"
-#include <array>
 #include <limits>
 
 namespace infinifusion::runtime::switch_runtime {
 namespace {
-
-template <std::size_t N>
-bool matches_code(std::uintptr_t address, const std::array<std::uint8_t, N>& expected) noexcept {
-    platform::MemoryRegion region{};
-    std::uint32_t error{};
-    if (!platform::query_memory(reinterpret_cast<const void*>(address), region, error) ||
-        !region.executable || address < region.base || address - region.base > region.size ||
-        N > region.size - (address - region.base))
-        return false;
-    std::array<std::uint8_t, N> actual{};
-    return platform::safe_copy(reinterpret_cast<const void*>(address), actual.data(), N) &&
-           actual == expected;
-}
 
 using ProcessEvent = void (*)(void*, void*, void*);
 
@@ -28,7 +14,7 @@ class FunctionDispatcher final : public unreal::FunctionDispatcher {
 
     bool select(void* receiver, bool actor, unreal::DispatchEntry& selected) const noexcept {
         if (!valid_base_ || !receiver ||
-            !matches_code(base_ + build::Dispatch::object_rva, build::Dispatch::object_prefix))
+            !platform::code_matches(base_ + build::Dispatch::object_rva, build::Dispatch::object_prefix))
             return false;
         const auto vptr = platform::safe_read<std::uintptr_t>(receiver);
         if (!vptr || !*vptr)
@@ -39,7 +25,7 @@ class FunctionDispatcher final : public unreal::FunctionDispatcher {
             return false;
         if (*route != base_ + build::Dispatch::object_rva &&
             (!actor || *route != base_ + build::Dispatch::actor_rva ||
-             !matches_code(*route, build::Dispatch::actor_prefix)))
+             !platform::code_matches(*route, build::Dispatch::actor_prefix)))
             return false;
         selected = {*route, *vptr, actor};
         return true;

@@ -196,9 +196,11 @@ void EngineServices::admit_clients() {
                               : "Initial definition frontier pending; source callbacks recheck it");
     publication_.admit();
 }
-void EngineServices::enable_unit_caps() {
+void EngineServices::enable_unit_caps(std::span<const game::CodeSite> big_cap, game::code_sites::Replace replace) {
     if (unit_caps_)
         return;
+    big_cap_sites_ = big_cap;
+    big_cap_replace_ = std::move(replace);
     auto provider = std::make_shared<game::UnitCapProvider>();
     if (const auto error = host_.add_provider(provider); !error.ok())
         throw std::runtime_error(error.message);
@@ -323,6 +325,10 @@ std::optional<game::UnitCapProvider::Caps> EngineServices::party_caps(bool game_
                                                                       std::span<const std::int32_t> skills,
                                                                       game::Facts& facts) {
     const auto* provider = unit_caps_ptr_.load(std::memory_order_acquire);
+    if (game_big_cap && big_cap_raised_.load(std::memory_order_acquire)) {
+        constexpr auto enemy = static_cast<std::int32_t>(game::UnitCapProvider::big_cap.original);
+        return game::UnitCapProvider::Caps{enemy, enemy};
+    }
     if (game_big_cap || !provider)
         return std::nullopt;
     auto inputs = provider->rules()->inputs();
@@ -333,7 +339,31 @@ std::optional<game::UnitCapProvider::Caps> EngineServices::party_caps(bool game_
     }
     if (inputs.empty())
         return std::nullopt;
-    return game::UnitCapProvider::caps(inputs);
+    return reachable(game::UnitCapProvider::caps(inputs));
+}
+
+game::UnitCapProvider::Caps EngineServices::reachable(game::UnitCapProvider::Caps caps) {
+    constexpr auto& constant = game::UnitCapProvider::big_cap;
+    constexpr auto original = static_cast<std::int32_t>(constant.original);
+    if (std::max(caps.hp, caps.mp) <= original || big_cap_raised_.load(std::memory_order_acquire))
+        return caps;
+
+    if (!big_cap_failed_ && bindings_.on_game_thread()) {
+        const auto result = big_cap_sites_.empty()
+                                ? game::code_sites::Change{false, false, "its code does not match this build"}
+                                : game::code_sites::change(constant, big_cap_sites_, constant.original,
+                                                           constant.maximum, big_cap_replace_);
+        if (result.changed) {
+            big_cap_raised_.store(true, std::memory_order_release);
+            publication_.log("INFO", std::string(constant.name) + " 9999 -> " + std::to_string(constant.maximum) +
+                                         " (a party cap needs it; enemies keep 9999)");
+            return caps;
+        }
+        big_cap_failed_ = true;
+        publication_.log("ERROR", std::string(constant.name) + " stays 9999: " + result.message +
+                                      "; party caps stop there");
+    }
+    return {std::min(caps.hp, original), std::min(caps.mp, original)};
 }
 namespace {
 
@@ -420,11 +450,11 @@ void EngineServices::report_unit_caps() {
         const auto highest = (game::UnitCapProvider::party_cap + most[i]) * (100 + percent[i]) / 100;
         line += std::string(i ? "; mp " : " hp ") + std::to_string(count[i]) + " contributions, cap " +
                 std::to_string(game::UnitCapProvider::party_cap) + " up to " +
-                std::to_string(std::min<std::int64_t>(highest, game::UnitCapProvider::game_maximum));
-        beyond = beyond || highest > game::UnitCapProvider::game_maximum;
-        if (highest > game::UnitCapProvider::game_maximum)
-            line += " (all together would reach " + std::to_string(highest) + "; the game stops at " +
-                    std::to_string(game::UnitCapProvider::game_maximum) + ")";
+                std::to_string(std::min<std::int64_t>(highest, game::UnitCapProvider::maximum));
+        beyond = beyond || highest > game::UnitCapProvider::maximum;
+        if (highest > game::UnitCapProvider::maximum)
+            line += " (all together would reach " + std::to_string(highest) + "; a save holds at most " +
+                    std::to_string(game::UnitCapProvider::maximum) + ")";
     }
     publication_.log(beyond ? "WARN" : "INFO", line);
 }

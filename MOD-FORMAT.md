@@ -2,7 +2,7 @@
 
 A JSON mod is a folder with one `mod.json` manifest and one or more patch files.
 It needs no code. This page is the reference for the file format in
-Infinifusion 1.1.
+Infinifusion 1.2.
 
 Mods are read at start-up and again when their files change (see the package
 README). If two mods change the same value, the one with the higher `priority`
@@ -336,8 +336,9 @@ use 9999). A `unit_cap` patch adds fixed contributions to that cap:
 | `percent` | one of the two | Whole percent the cap grows by, after every `amount` (negative shrinks it). |
 
 The cap of a unit is `(999 + the amounts) * (100 + the percents) / 100`, rounded
-down, with the part in brackets and the result each kept between 1 and 9999: the
-game's own calculation, and the status screen's four digits, stop at 9999. This
+down, with the part in brackets and the result each kept between 1 and 32767, the
+most a save can hold. The status screen shows only the last four digits of a value
+above 9999; the party and item lists show it whole. This
 is the game's own order and rounding for passive skills (a percent above 100 that
 changes nothing adds 1). Passive skills still add their percentage to the unit's
 HP first, so the cap is what they are measured against. The cap applies when the

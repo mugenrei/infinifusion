@@ -18,6 +18,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <utility>
 
 namespace infinifusion::host {
 namespace {
@@ -268,6 +269,10 @@ struct Host::Impl {
         std::string ordering_key, owner_id;
         std::atomic<bool> active{true};
         std::atomic<uint32_t> failures{};
+
+        std::int64_t frame_us{};
+        std::uint32_t frame_runs{};
+        bool frame_failed{};
     };
 
     using CallbackList = std::vector<std::shared_ptr<Callback>>;
@@ -283,6 +288,22 @@ struct Host::Impl {
     std::map<std::string, bool, std::less<>> callback_points{{"infinifusion.tick", false}};
     IF_Callback next_callback = 1;
     std::atomic<IF_Context> next_context{1};
+
+    void end_callback_frame() {
+        if (!callback_count.load(std::memory_order_relaxed))
+            return;
+        std::scoped_lock lock(callback_mutex);
+        for (const auto& callback : callbacks) {
+            if (callback->frame_us > 8000)
+                callback_logs.push_back("API PERF-WARN callback=" + std::to_string(callback->id) + " owner=" +
+                                        callback->owner_id + " point=" + callback->point +
+                                        " frame_us=" + std::to_string(callback->frame_us) +
+                                        " runs=" + std::to_string(callback->frame_runs));
+            callback->frame_us = 0;
+            callback->frame_runs = 0;
+            callback->frame_failed = false;
+        }
+    }
     std::map<IF_Owner, std::pair<int32_t, std::string>> owner_order;
     std::shared_ptr<GameServices> game_services;
 #ifdef INFINIFUSION_DEVELOPMENT
@@ -2163,6 +2184,7 @@ TimingWindow Host::drain_timing() {
 }
 void Host::executor_tick(std::chrono::steady_clock::time_point deadline,
                          std::chrono::steady_clock::time_point callback_start) {
+    impl_->end_callback_frame();
     (void)executor_pass(deadline, callback_start, false);
     dispatch("infinifusion.tick", {}, nullptr);
 }
@@ -2238,21 +2260,19 @@ void Host::dispatch(std::string_view point, std::string_view target, CallbackFra
                                    ": " + error.message;
                 }
         }
-        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
-                                                                              started)
-                            .count();
+        callback->frame_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                                  std::chrono::steady_clock::now() - started)
+                                  .count();
+        ++callback->frame_runs;
         if (code == IF_OK) {
             callback->failures = 0;
-            if (us <= 8000)
-                continue;
-        }
-        std::scoped_lock lock(impl_->callback_mutex);
-        if (us > 8000)
-            impl_->callback_logs.push_back("API PERF-WARN callback=" + std::to_string(callback->id) +
-                                           " owner=" + callback->owner_id + " point=" + std::string(point) +
-                                           " us=" + std::to_string(us));
-        if (code == IF_OK)
+            callback->frame_failed = false;
             continue;
+        }
+
+        if (std::exchange(callback->frame_failed, true))
+            continue;
+        std::scoped_lock lock(impl_->callback_mutex);
         const auto failures = ++callback->failures;
         impl_->callback_logs.push_back(source_line(callback->owner_id, 2,
                                                    "callback " + std::to_string(callback->id) + " at " +
@@ -2264,7 +2284,7 @@ void Host::dispatch(std::string_view point, std::string_view target, CallbackFra
             impl_->publish_callbacks();
             impl_->callback_logs.push_back(source_line(callback->owner_id, 2,
                                                        "callback " + std::to_string(callback->id) +
-                                                           " unregistered after failing 3 times in a row"));
+                                                           " unregistered after failing 3 frames in a row"));
         }
     }
 }

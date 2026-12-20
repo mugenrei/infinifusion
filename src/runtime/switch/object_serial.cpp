@@ -2,7 +2,6 @@
 #include "runtime/switch/build_descriptor.hpp"
 #include "runtime/switch/object_access.hpp"
 #include "platform/services.hpp"
-#include <array>
 #include <cstddef>
 #include <limits>
 
@@ -19,18 +18,9 @@ class ObjectSerialOperation final : public unreal::ObjectSerialOperation {
 
     bool code() const noexcept {
         const auto address = base_ + build::Serial::setter_rva;
-        platform::MemoryRegion region{};
-        std::uint32_t error{};
-        if (!platform::query_memory(reinterpret_cast<const void*>(address), region, error) ||
-            !region.executable || address < region.base || address - region.base > region.size ||
-            build::Serial::code.size() > region.size - (address - region.base))
-            return false;
-        std::array<std::uint8_t, build::Serial::code.size()> actual{};
         const auto route = platform::safe_read_at<std::uintptr_t>(
             reinterpret_cast<const void*>(base_ + build::Serial::vtable_rva), build::Serial::setter_slot);
-        return route && *route == address &&
-               platform::safe_copy(reinterpret_cast<const void*>(address), actual.data(), actual.size()) &&
-               actual == build::Serial::code;
+        return route && *route == address && platform::code_matches(address, build::Serial::code);
     }
 
     bool ready(void* object, std::int32_t expected_index) noexcept {

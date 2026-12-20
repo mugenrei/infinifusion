@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(infinifusion VERSION 1.1.0 LANGUAGES C CXX ASM_MASM)
+project(infinifusion VERSION 1.2.0 LANGUAGES C CXX ASM_MASM)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Infinifusion builds with 64-bit MSVC only")
