@@ -1,0 +1,475 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{0EC10F2E-A8AA-4DC8-ACF0-647F53FF7F2B}</ProjectGuid>
+    <RootNamespace>Infinifusion</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectName>Infinifusion</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(Configuration)\</IntDir>
+    <TargetName>winmm</TargetName>
+    <LinkIncremental>true</LinkIncremental>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(Configuration)\</IntDir>
+    <TargetName>winmm</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;WIN32;_WINDOWS;_USRDLL;INFINIFUSION_NATIVE_API=1;NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;$(ProjectDir)third_party\lua;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ExceptionHandling>Async</ExceptionHandling>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <AdditionalOptions>/utf-8 /Zc:__cplusplus /Zc:preprocessor %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+      <ModuleDefinitionFile>src\bootstrap\winmm.def</ModuleDefinitionFile>
+      <AdditionalDependencies>kernel32.lib;psapi.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <ProgramDatabaseFile>$(OutDir)winmm.pdb</ProgramDatabaseFile>
+      <ImportLibrary>$(IntDir)winmm.lib</ImportLibrary>
+    </Link>
+    <PostBuildEvent>
+      <Command>copy /Y "$(ProjectDir)config\infinifusion.ini" "$(OutDir)infinifusion.ini" &gt;nul</Command>
+      <Message>Copying configuration to output directory...</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;WIN32;_WINDOWS;_USRDLL;INFINIFUSION_NATIVE_API=1;NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)include;$(ProjectDir)third_party\lua;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ExceptionHandling>Async</ExceptionHandling>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <AdditionalOptions>/utf-8 /Zc:__cplusplus /Zc:preprocessor %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableUAC>false</EnableUAC>
+      <ModuleDefinitionFile>src\bootstrap\winmm.def</ModuleDefinitionFile>
+      <AdditionalDependencies>kernel32.lib;psapi.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <ProgramDatabaseFile>$(OutDir)winmm.pdb</ProgramDatabaseFile>
+      <ImportLibrary>$(IntDir)winmm.lib</ImportLibrary>
+      <AdditionalOptions>/PDBALTPATH:winmm.pdb %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+    <PostBuildEvent>
+      <Command>copy /Y "$(ProjectDir)config\infinifusion.ini" "$(OutDir)infinifusion.ini" &gt;nul</Command>
+      <Message>Copying configuration to output directory...</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="third_party\lua\lapi.h" />
+    <ClInclude Include="third_party\lua\lauxlib.h" />
+    <ClInclude Include="third_party\lua\lcode.h" />
+    <ClInclude Include="third_party\lua\lctype.h" />
+    <ClInclude Include="third_party\lua\ldebug.h" />
+    <ClInclude Include="third_party\lua\ldo.h" />
+    <ClInclude Include="third_party\lua\lfunc.h" />
+    <ClInclude Include="third_party\lua\lgc.h" />
+    <ClInclude Include="third_party\lua\ljumptab.h" />
+    <ClInclude Include="third_party\lua\llex.h" />
+    <ClInclude Include="third_party\lua\llimits.h" />
+    <ClInclude Include="third_party\lua\lmem.h" />
+    <ClInclude Include="third_party\lua\lobject.h" />
+    <ClInclude Include="third_party\lua\lopcodes.h" />
+    <ClInclude Include="third_party\lua\lopnames.h" />
+    <ClInclude Include="third_party\lua\lparser.h" />
+    <ClInclude Include="third_party\lua\lprefix.h" />
+    <ClInclude Include="third_party\lua\lstate.h" />
+    <ClInclude Include="third_party\lua\lstring.h" />
+    <ClInclude Include="third_party\lua\ltable.h" />
+    <ClInclude Include="third_party\lua\ltm.h" />
+    <ClInclude Include="third_party\lua\lua.h" />
+    <ClInclude Include="third_party\lua\luaconf.h" />
+    <ClInclude Include="third_party\lua\lualib.h" />
+    <ClInclude Include="third_party\lua\lundump.h" />
+    <ClInclude Include="third_party\lua\lvm.h" />
+    <ClInclude Include="third_party\lua\lzio.h" />
+    <ClInclude Include="include\infinifusion\api.h" />
+    <ClInclude Include="include\infinifusion\sdk.hpp" />
+    <ClInclude Include="src\adapters\json\json_mods.hpp" />
+    <ClInclude Include="src\adapters\lua\lua_mod.hpp" />
+    <ClInclude Include="src\bootstrap\startup.hpp" />
+    <ClInclude Include="src\core\engine.hpp" />
+    <ClInclude Include="src\core\engine_state.hpp" />
+    <ClInclude Include="src\core\field_name.hpp" />
+    <ClInclude Include="src\core\path_identity.hpp" />
+    <ClInclude Include="src\core\provider.hpp" />
+    <ClInclude Include="src\core\result.hpp" />
+    <ClInclude Include="src\core\table_patch.hpp" />
+    <ClInclude Include="src\core\tbcr_patch.hpp" />
+    <ClInclude Include="src\core\value.hpp" />
+    <ClInclude Include="src\formats\id_spaces.hpp" />
+    <ClInclude Include="src\formats\json.hpp" />
+    <ClInclude Include="src\formats\tbcr.hpp" />
+    <ClInclude Include="src\formats\tbcr_schema.hpp" />
+    <ClInclude Include="src\formats\text_languages.hpp" />
+    <ClInclude Include="src\game\constants.hpp" />
+    <ClInclude Include="src\game\facts.hpp" />
+    <ClInclude Include="src\game\libraries.hpp" />
+    <ClInclude Include="src\game\stat_items.hpp" />
+    <ClInclude Include="src\game\unit_cap.hpp" />
+    <ClInclude Include="src\host\api_host.hpp" />
+    <ClInclude Include="src\host\capture_service.hpp" />
+    <ClInclude Include="src\host\client_session.hpp" />
+    <ClInclude Include="src\host\definitions.hpp" />
+    <ClInclude Include="src\host\game_services.hpp" />
+    <ClInclude Include="src\host\mod_client.hpp" />
+    <ClInclude Include="src\host\mods.hpp" />
+    <ClInclude Include="src\host\object_search.hpp" />
+    <ClInclude Include="src\host\tbcr_service.hpp" />
+    <ClInclude Include="src\host\values.hpp" />
+    <ClInclude Include="src\platform\filesystem.hpp" />
+    <ClInclude Include="src\platform\native_module.hpp" />
+    <ClInclude Include="src\platform\services.hpp" />
+    <ClInclude Include="src\platform\windows\native_module.hpp" />
+    <ClInclude Include="src\platform\worker.hpp" />
+    <ClInclude Include="src\runtime\build_profile.hpp" />
+    <ClInclude Include="src\runtime\log_queue.hpp" />
+    <ClInclude Include="src\runtime\runtime.hpp" />
+    <ClInclude Include="src\runtime\shared\client_settings.hpp" />
+    <ClInclude Include="src\runtime\shared\code_bytes.hpp" />
+    <ClInclude Include="src\runtime\shared\engine_layout.hpp" />
+    <ClInclude Include="src\runtime\shared\engine_objects.hpp" />
+    <ClInclude Include="src\runtime\shared\engine_services.hpp" />
+    <ClInclude Include="src\runtime\shared\function_dispatch.hpp" />
+    <ClInclude Include="src\runtime\shared\runtime.hpp" />
+    <ClInclude Include="src\runtime\shared\script_calls.hpp" />
+    <ClInclude Include="src\runtime\shared\value_operations.hpp" />
+    <ClInclude Include="src\runtime\windows\api_runtime.hpp" />
+    <ClInclude Include="src\runtime\windows\build_descriptor.hpp" />
+    <ClInclude Include="src\runtime\windows\engine_bindings.hpp" />
+    <ClInclude Include="src\runtime\windows\entry_hook.hpp" />
+    <ClInclude Include="src\runtime\windows\game_hooks.hpp" />
+    <ClInclude Include="src\runtime\windows\log.hpp" />
+    <ClInclude Include="src\runtime\windows\object_access.hpp" />
+    <ClInclude Include="src\unreal\asset_publication.hpp" />
+    <ClInclude Include="src\unreal\capture_service.hpp" />
+    <ClInclude Include="src\unreal\console_variables.hpp" />
+    <ClInclude Include="src\unreal\engine_allocator.hpp" />
+    <ClInclude Include="src\unreal\engine_bindings.hpp" />
+    <ClInclude Include="src\unreal\engine_libraries.hpp" />
+    <ClInclude Include="src\unreal\engine_text.hpp" />
+    <ClInclude Include="src\unreal\engine_types.hpp" />
+    <ClInclude Include="src\unreal\function_dispatch.hpp" />
+    <ClInclude Include="src\unreal\function_hooks.hpp" />
+    <ClInclude Include="src\unreal\game_services.hpp" />
+    <ClInclude Include="src\unreal\managed_value_bridge.hpp" />
+    <ClInclude Include="src\unreal\message_definition_provider.hpp" />
+    <ClInclude Include="src\unreal\mmi_source_publisher.hpp" />
+    <ClInclude Include="src\unreal\object_discovery.hpp" />
+    <ClInclude Include="src\unreal\object_inspection.hpp" />
+    <ClInclude Include="src\unreal\object_property_provider.hpp" />
+    <ClInclude Include="src\unreal\object_reflection.hpp" />
+    <ClInclude Include="src\unreal\object_serial.hpp" />
+    <ClInclude Include="src\unreal\object_targets.hpp" />
+    <ClInclude Include="src\unreal\property_chain.hpp" />
+    <ClInclude Include="src\unreal\property_import.hpp" />
+    <ClInclude Include="src\unreal\property_layout.hpp" />
+    <ClInclude Include="src\unreal\property_numeric.hpp" />
+    <ClInclude Include="src\unreal\property_path.hpp" />
+    <ClInclude Include="src\unreal\property_scalar.hpp" />
+    <ClInclude Include="src\unreal\property_text.hpp" />
+    <ClInclude Include="src\unreal\publication_context.hpp" />
+    <ClInclude Include="src\unreal\reflected_name.hpp" />
+    <ClInclude Include="src\unreal\sparse_containers.hpp" />
+    <ClInclude Include="src\unreal\table_definition_provider.hpp" />
+    <ClInclude Include="src\unreal\tbcr_materializer.hpp" />
+    <ClInclude Include="src\unreal\tbcr_publication.hpp" />
+    <ClInclude Include="src\unreal\tbcr_source.hpp" />
+    <ClInclude Include="src\unreal\value_operations.hpp" />
+    <ClInclude Include="src\unreal\value_reader.hpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="third_party\lua\lapi.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lauxlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lbaselib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lcode.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lcorolib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lctype.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldblib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldebug.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldo.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ldump.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lfunc.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lgc.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\linit.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\liolib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\llex.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lmathlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lmem.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\loadlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lobject.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lopcodes.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\loslib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lparser.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstate.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstring.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lstrlib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltable.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltablib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\ltm.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lundump.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lutf8lib.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lvm.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="third_party\lua\lzio.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="src\adapters\json\json_mods.cpp" />
+    <ClCompile Include="src\adapters\lua\lua_mod.cpp" />
+    <ClCompile Include="src\bootstrap\proxy.cpp" />
+    <ClCompile Include="src\core\engine.cpp" />
+    <ClCompile Include="src\core\engine_pass.cpp" />
+    <ClCompile Include="src\core\provider.cpp" />
+    <ClCompile Include="src\core\table_patch.cpp" />
+    <ClCompile Include="src\core\tbcr_patch.cpp" />
+    <ClCompile Include="src\core\value.cpp" />
+    <ClCompile Include="src\formats\id_spaces.cpp" />
+    <ClCompile Include="src\formats\json.cpp" />
+    <ClCompile Include="src\formats\tbcr.cpp" />
+    <ClCompile Include="src\formats\tbcr_schema.cpp" />
+    <ClCompile Include="src\formats\text_languages.cpp" />
+    <ClCompile Include="src\game\constants.cpp" />
+    <ClCompile Include="src\game\unit_cap.cpp" />
+    <ClCompile Include="src\host\api_host.cpp" />
+    <ClCompile Include="src\host\client_session.cpp" />
+    <ClCompile Include="src\host\definitions.cpp" />
+    <ClCompile Include="src\host\mod_client.cpp" />
+    <ClCompile Include="src\host\mods.cpp" />
+    <ClCompile Include="src\host\tbcr_service.cpp" />
+    <ClCompile Include="src\host\values.cpp" />
+    <ClCompile Include="src\platform\memory.cpp" />
+    <ClCompile Include="src\platform\windows\memory.cpp" />
+    <ClCompile Include="src\platform\windows\native_module.cpp" />
+    <ClCompile Include="src\platform\windows\worker.cpp" />
+    <ClCompile Include="src\runtime\shared\client_settings.cpp" />
+    <ClCompile Include="src\runtime\shared\engine_services.cpp" />
+    <ClCompile Include="src\runtime\shared\runtime.cpp" />
+    <ClCompile Include="src\runtime\windows\api_runtime.cpp" />
+    <ClCompile Include="src\runtime\windows\engine_allocator.cpp" />
+    <ClCompile Include="src\runtime\windows\entry_hook.cpp" />
+    <ClCompile Include="src\runtime\windows\function_dispatch.cpp" />
+    <ClCompile Include="src\runtime\windows\lifecycle_hooks.cpp" />
+    <ClCompile Include="src\runtime\windows\log.cpp" />
+    <ClCompile Include="src\runtime\windows\object_access.cpp" />
+    <ClCompile Include="src\runtime\windows\object_serial.cpp" />
+    <ClCompile Include="src\runtime\windows\rule_hooks.cpp" />
+    <ClCompile Include="src\runtime\windows\runtime.cpp" />
+    <ClCompile Include="src\runtime\windows\value_operations.cpp" />
+    <ClCompile Include="src\unreal\asset_publication.cpp" />
+    <ClCompile Include="src\unreal\capture_service.cpp" />
+    <ClCompile Include="src\unreal\console_variables.cpp" />
+    <ClCompile Include="src\unreal\engine_libraries.cpp" />
+    <ClCompile Include="src\unreal\engine_text.cpp" />
+    <ClCompile Include="src\unreal\function_hooks.cpp" />
+    <ClCompile Include="src\unreal\game_services.cpp" />
+    <ClCompile Include="src\unreal\managed_value_bridge.cpp" />
+    <ClCompile Include="src\unreal\message_definition_provider.cpp" />
+    <ClCompile Include="src\unreal\mmi_source_publisher.cpp" />
+    <ClCompile Include="src\unreal\object_discovery.cpp" />
+    <ClCompile Include="src\unreal\object_inspection.cpp" />
+    <ClCompile Include="src\unreal\object_property_provider.cpp" />
+    <ClCompile Include="src\unreal\object_reflection.cpp" />
+    <ClCompile Include="src\unreal\object_serial.cpp" />
+    <ClCompile Include="src\unreal\object_targets.cpp" />
+    <ClCompile Include="src\unreal\property_chain.cpp" />
+    <ClCompile Include="src\unreal\property_import.cpp" />
+    <ClCompile Include="src\unreal\property_path.cpp" />
+    <ClCompile Include="src\unreal\property_scalar.cpp" />
+    <ClCompile Include="src\unreal\property_text.cpp" />
+    <ClCompile Include="src\unreal\publication_context.cpp" />
+    <ClCompile Include="src\unreal\sparse_containers.cpp" />
+    <ClCompile Include="src\unreal\table_definition_provider.cpp" />
+    <ClCompile Include="src\unreal\value_reader.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <MASM Include="src\bootstrap\proxy_stubs.asm" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="src\bootstrap\proxy_exports.inc" />
+    <None Include="src\bootstrap\winmm.def" />
+    <None Include="config\infinifusion.ini" />
+    <None Include="ACKNOWLEDGEMENTS.md" />
+    <None Include="INSTALL-SWITCH.md" />
+    <None Include="INSTALL.md" />
+    <None Include="LICENSE" />
+    <None Include="README.md" />
+    <None Include="docs\DATATABLE-SERVICES.md" />
+    <None Include="docs\OBJECT-SERVICES.md" />
+    <None Include="docs\README.md" />
+    <None Include="docs\REFERENCE.md" />
+    <None Include="docs\TBCR-SERVICES.md" />
+    <None Include="docs\TEXT-SERVICES.md" />
+    <None Include="docs\UNIT-CAP-SERVICES.md" />
+    <None Include="docs\_sidebar.md" />
+    <None Include="docs\assets\cameras.md" />
+    <None Include="docs\assets\demon-haunt.md" />
+    <None Include="docs\assets\demon-setup.md" />
+    <None Include="docs\assets\demons\DevilUIGraphicsTable.md" />
+    <None Include="docs\assets\demons\NKMBaseTable.md" />
+    <None Include="docs\assets\fusion\UniteTable.md" />
+    <None Include="docs\assets\names-and-profiles.md" />
+    <None Include="docs\assets\skills\SkillData.md" />
+    <None Include="docs\cases\README.md" />
+    <None Include="docs\cases\freecam.md" />
+    <None Include="docs\cases\hp-cap.md" />
+    <None Include="docs\cases\new-demon.md" />
+    <None Include="docs\cases\new-miracle.md" />
+    <None Include="docs\cases\rename-a-demon.md" />
+    <None Include="docs\cases\resize-a-demon.md" />
+    <None Include="docs\cases\save-loaded.md" />
+    <None Include="docs\cases\skill-tweaks.md" />
+    <None Include="docs\concepts\asset-types.md" />
+    <None Include="docs\concepts\blueprint-properties.md" />
+    <None Include="docs\concepts\console-variables.md" />
+    <None Include="docs\concepts\data-tables.md" />
+    <None Include="docs\concepts\languages.md" />
+    <None Include="docs\concepts\manifest.md" />
+    <None Include="docs\concepts\new-entries.md" />
+    <None Include="docs\concepts\script-messages.md" />
+    <None Include="docs\concepts\tbcr-records.md" />
+    <None Include="docs\from-1x.md" />
+    <None Include="docs\getting-started.md" />
+    <None Include="docs\ids\README.md" />
+    <None Include="docs\ids\demons.md" />
+    <None Include="docs\ids\elements.md" />
+    <None Include="docs\ids\items.md" />
+    <None Include="docs\ids\miracles.md" />
+    <None Include="docs\ids\races.md" />
+    <None Include="docs\ids\skills.md" />
+    <None Include="docs\ids\special-fusions.md" />
+    <None Include="docs\ids\talk-types.md" />
+    <None Include="docs\install.md" />
+    <None Include="docs\lua\first-script.md" />
+    <None Include="docs\lua\functions.md" />
+    <None Include="docs\lua\game.md" />
+    <None Include="docs\lua\timing.md" />
+    <None Include="docs\native-plugins.md" />
+    <None Include="docs\troubleshooting.md" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
+  </ImportGroup>
+</Project>

@@ -1,0 +1,155 @@
+/* The colors come from the wordmark: its crimson I on ink blue. Layout is docsify's own theme. */
+@font-face {
+  font-family: Marcellus;
+  src: url('https://cdn.jsdelivr.net/npm/@fontsource/marcellus@5.3.1/files/marcellus-latin-400-normal.woff2') format('woff2');
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --color-bg: #fafbfd;
+  --color-text: #232a38;
+  --theme-color: #b8001d;
+  --strong-color: #10151f;
+  --code-bg: #eceff5;
+  --codeblock-comment: #5b6678;
+  --codeblock-function: #6a3aa8;
+  --codeblock-keyword: #a80f2c;
+  --codeblock-operator: #4d5768;
+  --codeblock-property: #0b5c8a;
+  --codeblock-punctuation: #566072;
+  --codeblock-selector: #2b6a2f;
+  --codeblock-tag: #a80f2c;
+  --codeblock-variable: #8a4b00;
+
+  --font-family: system-ui, 'Segoe UI', Roboto, 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', sans-serif;
+  --font-weight: 400;
+  --font-size-s: 14.5px;
+  --modular-scale: 1.2;
+  --line-height: 1.65;
+  --heading-font-weight: 400;
+  --content-max-width: 96ch;
+  --link-underline-thickness: 1px;
+  --link-underline-thickness-hover: 2px;
+  --sidebar-width: 290px;
+  --sidebar-font-size: 15px;
+  --sidebar-link-spacing: 0.5em;
+  --sidebar-group-spacing: 0.9em;
+  --sidebar-name-margin: 1.4rem 20px 0.9rem;
+  --scroll-padding-top: 5rem;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #171c28;
+  --color-text: #d5dbe7;
+  --theme-color: #ff7083;
+  --strong-color: #f2f4f9;
+  --code-bg: #10141e;
+  --codeblock-comment: #8b97ab;
+  --codeblock-function: #c8a6ff;
+  --codeblock-keyword: #ff8e9d;
+  --codeblock-operator: #a5b0c3;
+  --codeblock-property: #8fcbf0;
+  --codeblock-punctuation: #97a3b8;
+  --codeblock-selector: #a4d6a0;
+  --codeblock-tag: #ff8e9d;
+  --codeblock-variable: #f0be7c;
+  --mark-bg: #f2d675;
+  --mark-color: #171c28;
+  --button-color: #171c28;
+}
+:root[data-theme='dark'] .for-light,
+:root[data-theme='light'] .for-dark { display: none; }
+.markdown-section .callout.note { --theme-color: #4a74ad; --callout-bg: #eef3fa; --callout-border-color: #ccd9ea; }
+.markdown-section .callout.warning { --callout-charm-bg: #fcd34d; --callout-charm-content: '!'; --callout-charm-color: #5c3a00; }
+:root[data-theme='dark'] .markdown-section .callout { --callout-bg: #1d2433; --callout-border-color: #35405a; }
+
+.markdown-section :is(h1, h2, h3) { font-family: Marcellus, Georgia, serif; line-height: 1.2; }
+.markdown-section h1 { font-size: 2.3rem; margin-top: 0; }
+.markdown-section h2 { font-size: 1.65rem; margin-top: 2.6rem; }
+.markdown-section h3 { font-size: 1.28rem; margin-top: 2rem; }
+.markdown-section h4 { font-weight: 600; }
+.markdown-section :is(code, pre) { font-variant-ligatures: none; }
+.markdown-section { padding-bottom: 4rem; overflow-wrap: break-word; }
+/* Text keeps a readable width; code and tables may use more. */
+.markdown-section > :is(p, ul, ol, blockquote, .callout) { max-width: 76ch; }
+body.wide { --content-max-width: 128ch; }
+:focus-visible { outline: 2px solid var(--theme-color); outline-offset: 2px; }
+
+/* The home page is a list of ways in, so its links are what stands out. */
+body.home .markdown-section #where-to-go + ul { margin: 1.2rem 0; padding: 0; list-style: none; }
+body.home #where-to-go + ul li { margin: 0 0 1.15rem; }
+body.home #where-to-go + ul li > a { display: block; width: fit-content; font-family: Marcellus, Georgia, serif; font-size: 1.32rem; line-height: 1.35; }
+
+/* A chevron for a group only: on every page it would be noise. */
+body .sidebar .sidebar-nav li > a.page-link { background: none; }
+
+.sidebar .app-name img { width: 100%; max-width: 215px; margin: 0; }
+.sidebar .theme {
+  display: block;
+  margin: 0 20px 1rem;
+  padding: 0.15em 0.6em;
+  border: 1px solid var(--color-mono-3);
+  border-radius: var(--border-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.sidebar .theme:hover { border-color: var(--theme-color); }
+
+.markdown-section .table { overflow-x: auto; margin-block: var(--margin-block); }
+.markdown-section .table table { display: table; margin: 0; overflow: visible; }
+.markdown-section .table :is(td, th, a) { overflow-wrap: normal; word-break: normal; }
+.markdown-section .table td { vertical-align: top; }
+.markdown-section .table td code { white-space: nowrap; }
+
+.filter {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.9rem;
+  margin: 1.2rem 0;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--color-mono-2);
+  background: var(--color-bg);
+}
+.filter label { font-weight: 600; }
+.filter input {
+  flex: 1 1 15rem;
+  min-width: 0;
+  max-width: 26rem;
+  padding: 0.4em 0.7em;
+  border: 1px solid var(--color-mono-4);
+  border-radius: var(--border-radius);
+  background: var(--code-bg);
+  color: inherit;
+  font: inherit;
+}
+.markdown-section .filter output { min-width: 9.5rem; margin: 0; padding: 0; border: 0; background: none; color: var(--color-mono-6); }
+.filtering > :is(p, ul, .empty, [hidden]) { display: none; }
+
+.markdown-section .copy {
+  margin: -0.1em -0.3em;
+  padding: 0.1em 0.3em;
+  border: 0;
+  border-radius: var(--border-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+  cursor: copy;
+}
+.markdown-section .copy:hover { outline: 0; background: var(--color-mono-2); }
+.markdown-section .copy.copied { background: var(--theme-color); color: var(--color-bg); }
+
+@media (max-width: 640px) {
+  :root { --content-margin-inline: 26px; }
+  .markdown-section h1 { font-size: 1.95rem; }
+  body:not(.wide) .markdown-section .table td { min-width: 7rem; }
+  body.wide .markdown-section .table td:last-child { min-width: 11rem; }
+}

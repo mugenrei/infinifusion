@@ -1,0 +1,465 @@
+#include "api_runtime.hpp"
+#include "object_access.hpp"
+#include "runtime/shared/runtime.hpp"
+#include "runtime/shared/engine_services.hpp"
+#include "runtime/shared/client_settings.hpp"
+#include "runtime/shared/reload_signal.hpp"
+#include "runtime/build_profile.hpp"
+#include "infinifusion_version.hpp"
+#include "runtime/log_queue.hpp"
+#include "host/api_host.hpp"
+#include "platform/switch/game_file_device.hpp"
+#include "runtime/switch/engine_bindings.hpp"
+#include "runtime/switch/build_descriptor.hpp"
+#include "platform/services.hpp"
+#include "platform/worker.hpp"
+#include "platform/switch/file_log.hpp"
+#include "platform/switch/cxx_runtime.hpp"
+#include "platform/switch/process_memory.hpp"
+#include "platform/switch/native_module.hpp"
+#include "unreal/tbcr_materializer.hpp"
+
+extern "C" {
+#include <switch/kernel/svc.h>
+}
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <memory>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace infinifusion::runtime::switch_runtime {
+namespace {
+uint64_t configured_base, configured_sdk;
+std::atomic<bool> hooks_ready{};
+std::atomic<bool> unit_cap_ready{};
+std::atomic<bool> script_bodies_ready{};
+std::atomic<bool> native_loader_observer_ready{};
+
+LogQueue api_logs;
+
+void write_log(std::string_view text) noexcept {
+    constexpr std::string_view prefix = "INFINIFUSION_SWITCH API ";
+    char line[2048];
+    do {
+        const auto count = std::min(text.size(), sizeof(line) - prefix.size() - 1);
+        std::memcpy(line, prefix.data(), prefix.size());
+        std::memcpy(line + prefix.size(), text.data(), count);
+        line[prefix.size() + count] = '\n';
+        svcOutputDebugString(line, prefix.size() + count + 1);
+        text.remove_prefix(count);
+    } while (!text.empty());
+}
+void log(std::string_view text) noexcept {
+    try {
+        api_logs.push(std::string(text));
+    } catch (...) {
+        api_logs.lost();
+    }
+}
+void flush_logs(platform::switch_runtime::FileLog* file = nullptr, bool* failed = nullptr) {
+    std::vector<std::string> records;
+    api_logs.take(records);
+    if (const auto lost = api_logs.take_lost())
+        records.push_back("log out of memory; records lost=" + std::to_string(lost));
+    for (const auto& record : records) {
+        write_log(record);
+        if (file && file->is_open() && failed && !*failed) {
+            auto result = file->append(record.data(), record.size());
+            if (!result)
+                result = file->append("\n", 1);
+            if (result) {
+                *failed = true;
+                write_log("SD log write stopped result=" + std::to_string(result));
+            }
+        }
+    }
+    if (file && file->is_open() && failed && !*failed) {
+        const auto result = file->flush();
+        if (result) {
+            *failed = true;
+            write_log("SD log flush failed result=" + std::to_string(result));
+        }
+    }
+}
+
+std::string heap_text(std::string_view where) {
+    const auto report = platform::switch_runtime::heap_report();
+    const auto text = [](const platform::switch_runtime::HeapUsage& usage) {
+        return std::string(usage.regions_bound ? "regions" : "bootstrap") +
+               " bootstrap_used=" + std::to_string(usage.bootstrap_used) +
+               " bootstrap_peak=" + std::to_string(usage.bootstrap_peak) +
+               " bootstrap=" + std::to_string(usage.bootstrap) + " regions=" + std::to_string(usage.regions) +
+               " region_bytes=" + std::to_string(usage.region_bytes) +
+               " region_in_use=" + std::to_string(usage.region_bytes - usage.region_free) +
+               (usage.growth_error ? " growth_error=" + std::to_string(usage.growth_error) : std::string());
+    };
+    auto line = "Module heap " + std::string(where) + ": " + text(report.now);
+    if (report.failures)
+        line += "; failures=" + std::to_string(report.failures) + " last_failed_request=" +
+                std::to_string(report.failed_size) + " at_failure " + text(report.failure);
+    return line;
+}
+void log_heap(std::string_view where) noexcept {
+    try {
+        log(heap_text(where));
+    } catch (...) {
+        log("Module heap state could not be formatted");
+    }
+}
+[[noreturn]] void fatal(std::string_view why = "TBCR recovery uncertain; consumer withheld") noexcept {
+    log("fatal: " + std::string(why));
+    svcBreak(BreakReason_Assert, 0, 0);
+    for (;;)
+        asm volatile("yield" ::: "memory");
+}
+
+bool replace_code_site(const game::CodeSite& site, std::span<const std::uint8_t> expected,
+                       std::span<const std::uint8_t> replacement) {
+    const auto patch =
+        platform::switch_runtime::replace_code(configured_base + site.rva, expected.data(), replacement.data(), site.size);
+    if (!patch.alias_unmapped || (!patch.installed && !patch.restored_on_failure))
+        fatal("uncertain game constant code write");
+    return patch.installed;
+}
+struct ApiRuntime : SharedRuntime {
+    explicit ApiRuntime(std::uint64_t base) {
+        attach_engine(
+            std::make_shared<ObjectAccess>(base, script_bodies_ready.load(std::memory_order_acquire)),
+            make_value_operations(base), make_engine_allocator(base), make_object_serial_operation(base),
+            make_function_dispatcher(base), [this](std::string_view level, std::string_view message) {
+                if (log_enabled(level, settings.debug_logging))
+                    switch_runtime::log(message);
+            });
+    }
+    platform::switch_runtime::FileLog file_log;
+    std::string log_directory;
+    bool file_log_failed{};
+    ClientSettings settings;
+    ClientPaths paths;
+    std::filesystem::path reload_file;
+    ReloadSignal reload_signal;
+    std::chrono::steady_clock::time_point next_control_poll{};
+    std::string control_error;
+    bool mods_started{};
+    std::atomic<bool> admitted{}, startup_requested{}, startup_complete{};
+    std::atomic_flag startup_active = ATOMIC_FLAG_INIT;
+    std::unique_ptr<platform::NativeModuleLoader> module_loader;
+    void logs() {
+        host.drain_logs([this](std::string_view message) { switch_runtime::log(message); });
+        flush_logs(&file_log, &file_log_failed);
+    }
+};
+
+std::atomic<ApiRuntime*> runtime_state{};
+std::atomic_flag runtime_starting = ATOMIC_FLAG_INIT;
+
+void startup_diagnostics(ApiRuntime& runtime, std::string_view message) noexcept {
+    write_log(message);
+    try {
+        if (!runtime.file_log.is_open() && !runtime.log_directory.empty()) {
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            const auto path = runtime.log_directory + "/startup-" + std::to_string(stamp) + ".log";
+            const auto result = runtime.file_log.open(path.c_str());
+            write_log(result ? "SD startup log unavailable result=" + std::to_string(result)
+                             : "SD startup log=" + path);
+        }
+        log(message);
+        runtime.logs();
+    } catch (...) {
+        write_log("Startup log could not be copied");
+    }
+}
+
+bool manual_reload(ApiRuntime& runtime) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now < runtime.next_control_poll)
+        return false;
+    runtime.next_control_poll = now + std::chrono::milliseconds(runtime.settings.poll_interval_ms);
+    try {
+        std::error_code error;
+        const bool exists = std::filesystem::exists(runtime.reload_file, error);
+        if (error)
+            throw std::filesystem::filesystem_error("reload.request query", error);
+        if (!exists) {
+            runtime.control_error.clear();
+            return runtime.reload_signal.observe({});
+        }
+        std::ifstream input(runtime.reload_file, std::ios::binary | std::ios::ate);
+        if (!input)
+            throw std::runtime_error("reload.request cannot be opened");
+        const auto length = input.tellg();
+
+        if (length < 0 || length > 4096)
+            throw std::runtime_error("reload.request must contain at most 4096 bytes");
+        std::string token(static_cast<std::size_t>(length), '\0');
+        input.seekg(0);
+        if (!token.empty() && !input.read(token.data(), static_cast<std::streamsize>(token.size())))
+            throw std::runtime_error("reload.request changed or became unreadable");
+        runtime.control_error.clear();
+        const bool changed = runtime.reload_signal.observe(token);
+        if (changed)
+            log("Manual JSON reload requested by a stable reload.request token");
+        return changed;
+    } catch (const std::exception& error) {
+        if (runtime.control_error != error.what()) {
+            runtime.control_error = error.what();
+            log(runtime.control_error);
+        }
+        return false;
+    }
+}
+
+void client_work(void* context) noexcept {
+    auto& runtime = *static_cast<ApiRuntime*>(context);
+    runtime.guarded("the client worker", [&] {
+        if (!runtime.file_log.is_open()) {
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            const auto path = runtime.log_directory + "/runtime-" + std::to_string(stamp) + ".log";
+            const auto opened = runtime.file_log.open(path.c_str());
+            write_log(opened ? "SD log unavailable result=" + std::to_string(opened) : "SD log=" + path);
+        } else
+            write_log("SD startup log continues on client worker");
+        std::uint64_t regions = 0, in_use = 0;
+        auto next_heap_line = std::chrono::steady_clock::now();
+        for (;;) {
+
+            const auto heap = platform::switch_runtime::heap_report().now;
+            const auto used = heap.region_bytes - heap.region_free;
+            if (heap.regions != regions) {
+                log_heap(heap.regions > regions ? "grew" : "returned a region");
+                regions = heap.regions;
+                in_use = used;
+            } else if (used != in_use && std::chrono::steady_clock::now() >= next_heap_line) {
+                log_heap("now");
+                in_use = used;
+                next_heap_line = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+            }
+            runtime.poll_clients(manual_reload(runtime));
+            runtime.logs();
+            platform::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
+    log_heap("at the fault");
+    try {
+        runtime.logs();
+    } catch (...) {
+        write_log("client worker failed; its last log lines are lost");
+    }
+}
+
+void complete_client_startup(ApiRuntime& runtime) noexcept {
+    runtime.startup_requested.store(true, std::memory_order_release);
+    if (runtime.startup_active.test_and_set(std::memory_order_acquire))
+        return;
+    for (;;) {
+        runtime.startup_requested.store(false, std::memory_order_release);
+        const bool worked = runtime.guarded("start-up", [&] {
+            if (!runtime.startup_complete.load(std::memory_order_acquire)) {
+                if (!runtime.settings.native_plugins.empty()) {
+                    const auto outcome =
+                        platform::switch_runtime::native_loader_initialization_result(configured_sdk);
+                    if (outcome && *outcome)
+                        log("SDK native loader initialization failed result=" + std::to_string(*outcome));
+                }
+                const bool complete =
+                    !runtime.settings.api_enabled ||
+                    runtime.start_executable_clients(*runtime.module_loader, runtime.settings, runtime.paths);
+                if (complete) {
+#ifdef INFINIFUSION_DEVELOPMENT
+                    runtime.start_capture(runtime.settings.capture, runtime.paths.capture_directory,
+                                          "switch");
+#endif
+                    runtime.mods_started =
+                        runtime.start_mods({runtime.settings.api_enabled && runtime.settings.mods_enabled,
+                                            runtime.paths.mods_directory, runtime.settings.hot_reload,
+                                            std::chrono::milliseconds(runtime.settings.poll_interval_ms),
+                                            runtime.paths.ids_file});
+                    log(runtime.mods_started ? "Mods started at the startup boundary"
+                                             : "The mods folder could not be read; the mod logs say why");
+                    log_heap("after the mods started");
+                    runtime.startup_complete.store(true, std::memory_order_release);
+                    runtime.engine().admit_clients();
+                    log_heap("after initial definitions");
+                    if (const auto error = platform::start_worker(client_work, &runtime)) {
+                        const auto why = "no thread for the mods, result=" + std::to_string(error);
+                        runtime.host.fault(why);
+                        startup_diagnostics(runtime, why);
+                    } else {
+                        runtime.admitted.store(true, std::memory_order_release);
+                        log("Configured clients admitted at filesystem/native startup boundary");
+                    }
+                } else
+                    startup_diagnostics(runtime, "Native client startup pending actual SDK loader readiness");
+            }
+        });
+        if (!worked) {
+            runtime.startup_complete.store(true, std::memory_order_release);
+            log_heap("at the fault");
+            startup_diagnostics(runtime, "client startup failed; API stopped");
+        }
+        runtime.startup_active.clear(std::memory_order_release);
+        if (!runtime.startup_requested.load(std::memory_order_acquire) ||
+            runtime.startup_active.test_and_set(std::memory_order_acquire))
+            break;
+    }
+}
+
+template <class Work> void with_api(const char* where, Work&& work) noexcept {
+    auto* runtime = runtime_state.load(std::memory_order_acquire);
+    if (runtime && !runtime->stopped() && !runtime->guarded(where, [&] { work(*runtime); }))
+        log_heap("at the fault");
+}
+
+}
+
+void configure_api_runtime(uint64_t main_base, uint64_t sdk_base) noexcept {
+    configured_base = main_base;
+    configured_sdk = sdk_base;
+}
+void set_api_hooks_ready(bool ready) noexcept {
+    hooks_ready.store(ready, std::memory_order_release);
+}
+void set_unit_cap_ready(bool installed) noexcept {
+    unit_cap_ready.store(installed, std::memory_order_release);
+}
+void set_script_bodies_ready(bool installed) noexcept {
+    script_bodies_ready.store(installed, std::memory_order_release);
+}
+void set_native_loader_observer_ready(bool installed) noexcept {
+    native_loader_observer_ready.store(installed, std::memory_order_release);
+}
+void native_loader_initialized(uint64_t sdk_base, uint32_t result) noexcept {
+    if (sdk_base != configured_sdk)
+        return;
+    auto* runtime = runtime_state.load(std::memory_order_acquire);
+    if (!runtime)
+        return;
+    (void)result;
+    complete_client_startup(*runtime);
+}
+
+void start_mounted_runtime(const char* mounted_name) noexcept {
+    if (runtime_state.load(std::memory_order_acquire) || !configured_base || !mounted_name)
+        return;
+    if (runtime_starting.test_and_set(std::memory_order_acquire))
+        return;
+    struct ReleaseStartup {
+        ~ReleaseStartup() { runtime_starting.clear(std::memory_order_release); }
+    } release_startup;
+    if (runtime_state.load(std::memory_order_acquire))
+        return;
+    if (!hooks_ready.load(std::memory_order_acquire)) {
+        write_log("runtime startup unavailable: required native lifecycle hooks are not attached");
+        return;
+    }
+    try {
+        if (!platform::switch_runtime::register_game_device(mounted_name)) {
+            write_log("runtime unavailable: game file device registration failed");
+            return;
+        }
+        auto owned = std::make_unique<ApiRuntime>(configured_base);
+        const auto directory = std::filesystem::path(std::string(mounted_name) + ":/infinifusion");
+        IF_BackendInfo backend{sizeof(IF_BackendInfo), 3};
+        std::memcpy(backend.platform, "switch", 7);
+        const std::string main_identity =
+            std::string("loaded GNU build ID ") + std::string(build::MainImage::build_id_prefix);
+        const std::string sdk_identity =
+            std::string("loaded GNU build ID ") + std::string(build::SdkImage::build_id);
+        std::memcpy(backend.main_image, main_identity.data(),
+                    std::min(main_identity.size(), sizeof(backend.main_image) - 1));
+        std::memcpy(backend.sdk_image, sdk_identity.data(),
+                    std::min(sdk_identity.size(), sizeof(backend.sdk_image) - 1));
+        backend.object_registry_rva = build::Objects::registry_rva;
+        owned->host.set_backend_info(backend);
+        owned->log_directory = (directory / "logs").string();
+        owned->reload_file = directory / "reload.request";
+        ClientSettings defaults;
+        defaults.mods_directory = "mods";
+        defaults.plugins_directory = "plugins";
+        auto settings = read_client_settings(directory / "infinifusion.ini", defaults);
+        if (!settings) {
+            startup_diagnostics(*owned, "Client configuration rejected: " + settings.error().message);
+            return;
+        }
+        owned->settings = std::move(settings.value());
+#ifndef INFINIFUSION_DEVELOPMENT
+        owned->settings.api_enabled = true;
+#endif
+#ifdef INFINIFUSION_DEVELOPMENT
+        if (!owned->settings.api_enabled && !owned->settings.capture.enabled) {
+            write_log("API and capture disabled by configuration");
+            return;
+        }
+#endif
+        owned->paths = resolve_client_paths(owned->settings, directory);
+        if (!native_loader_observer_ready.load(std::memory_order_acquire)) {
+
+            owned->settings.native_plugins.clear();
+            log("Native plugins are not loaded: the SDK initialization observer is unavailable");
+        }
+        owned->module_loader = platform::switch_runtime::make_native_module_loader(configured_sdk);
+        if (unit_cap_ready.load(std::memory_order_acquire))
+            owned->engine().enable_unit_caps(certified(configured_base, build::UnitCap::big_cap)
+                                                 ? std::span<const game::CodeSite>{build::UnitCap::big_cap}
+                                                 : std::span<const game::CodeSite>{},
+                                             replace_code_site);
+        else
+            log("Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
+        owned->engine().enable_capacities(configured_base, build::Capacity::bindings, replace_code_site);
+        log("Infinifusion " INFINIFUSION_VERSION "; product profile=" + std::string(profile_name) +
+            "; engine target=SMTVV Switch 1.0.3; startup hook certificates attached");
+        log_heap("at startup");
+        auto* runtime = owned.release();
+        runtime_state.store(runtime, std::memory_order_release);
+        complete_client_startup(*runtime);
+    } catch (const std::exception& error) {
+        write_log(error.what());
+    } catch (...) {
+        write_log("runtime startup failed");
+    }
+}
+
+void execute_api_tick() noexcept {
+    with_api("a frame", [](ApiRuntime& runtime) {
+        if (!runtime.admitted.load(std::memory_order_acquire))
+            return;
+        const auto started = std::chrono::steady_clock::now();
+        runtime.engine().tick(started + std::chrono::microseconds(runtime.settings.callback_budget_us),
+                              started);
+    });
+}
+void before_object_postload(void* object) noexcept {
+    with_api("an asset that loads", [&](ApiRuntime& runtime) {
+        if (runtime.admitted.load(std::memory_order_acquire) &&
+            runtime.engine().before_postload(object) == unreal::TbcrPublication::RecoveryUncertain)
+            fatal();
+    });
+}
+void after_object_postload(void* object) noexcept {
+    with_api("an object that loaded", [&](ApiRuntime& runtime) { runtime.engine().object_loaded(object); });
+}
+void before_component_copy(void* actor, void* source) noexcept {
+    with_api("a component's template",
+             [&](ApiRuntime& runtime) { runtime.engine().before_component_copy(actor, source); });
+}
+std::optional<game::UnitCapProvider::Caps> unit_caps(bool big_cap, std::span<const std::int32_t> skills,
+                                                     game::Facts& facts) noexcept {
+    std::optional<game::UnitCapProvider::Caps> caps;
+    with_api("a unit's HP and MP cap",
+             [&](ApiRuntime& runtime) { caps = runtime.engine().party_caps(big_cap, skills, facts); });
+    return caps;
+}
+void before_tbcr_parser(void* asset) noexcept {
+    with_api("a table before the game reads it", [&](ApiRuntime& runtime) {
+        if (runtime.engine().before_tbcr_parser(asset) == unreal::TbcrPublication::RecoveryUncertain)
+            fatal();
+    });
+}
+}
