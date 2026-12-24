@@ -126,6 +126,26 @@ function foldSidebar(game) {
   if (active) sidebar.scrollTop += active.getBoundingClientRect().top - sidebar.clientHeight / 3;
 }
 
+// The search downloads every page of a section, 541 for the game's. search.json has them all in one request.
+function searchInOneFile() {
+  const base = new URL('.', location).pathname;
+  const files = {};
+  Docsify.get = url => {
+    const page = new URL(url, location).pathname.slice(base.length);
+    const file = page.startsWith('game/') ? 'game/search.json' : 'search.json';
+    files[file] ??= fetch(file).then(answer => (answer.ok ? answer.json() : Promise.reject(answer.status)));
+    return {
+      // Each page is a task of its own, so the reader's page stays usable. Without the file nothing is
+      // answered: the search would keep an incomplete index for a day.
+      then: (found, missing) =>
+        files[file].then(
+          texts => setTimeout(() => (page in texts ? found(texts[page]) : missing())),
+          () => {},
+        ),
+    };
+  };
+}
+
 window.$docsify = {
   name: '<img class="for-dark" src="logo.svg" alt="Infinifusion"><img class="for-light" src="logo-light.svg" alt="Infinifusion">',
   nameLink: '#/',
@@ -139,7 +159,7 @@ window.$docsify = {
   auto2top: true,
   collapsibleSidebarGroups: true,
   search: {
-    namespace: 'infinifusion-3',
+    namespace: 'infinifusion-4',
     pathNamespaces: ['/game'],
     placeholder: 'Search the site',
     noData: 'Nothing found',
@@ -147,6 +167,7 @@ window.$docsify = {
   },
   copyCode: { buttonText: 'Copy', errorText: 'Not copied', successText: 'Copied' },
   plugins: [
+    searchInOneFile,
     (hook, vm) => {
       hook.ready(themeButton);
       hook.doneEach(() => {
