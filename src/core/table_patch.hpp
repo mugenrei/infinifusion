@@ -15,6 +15,10 @@ public:
 
         std::map<std::string, std::string> expected_fields;
 
+        std::string place;
+
+        std::vector<std::string> needs;
+
         std::vector<std::string> guards;
     };
 

@@ -52,16 +52,18 @@ Result<Span> span(const PropertyPath& path) {
 std::string part(std::string_view value) {
     return std::to_string(value.size()) + ':' + std::string(value);
 }
-using Spans = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+using Spans = std::vector<TbcrPatchProvider::Definition::Unique>;
 
 Result<std::pair<std::uint32_t, Spans>> append_width(std::string_view text) {
-    auto stride = decimal(text.substr(0, text.find('u')));
+    constexpr std::string_view scopes = "uan";
+    auto stride = decimal(text.substr(0, text.find_first_of(scopes)));
     if (!stride)
         return stride.error();
     Spans unique;
-    for (auto at = text.find('u'); at != text.npos;) {
+    for (auto at = text.find_first_of(scopes); at != text.npos;) {
+        const char scope = text[at];
         text.remove_prefix(at + 1);
-        at = text.find('u');
+        at = text.find_first_of(scopes);
         const auto item = text.substr(0, at);
         const auto dot = item.find('.');
         if (dot == item.npos)
@@ -75,7 +77,7 @@ Result<std::pair<std::uint32_t, Spans>> append_width(std::string_view text) {
         if (!length.value() || offset.value() >= stride.value() ||
             length.value() > stride.value() - offset.value())
             return make_error(ErrorCode::OutOfRange, "TBCR unique span exceeds record stride");
-        unique.emplace_back(offset.value(), length.value());
+        unique.push_back({offset.value(), length.value(), scope});
     }
     return std::pair{stride.value(), std::move(unique)};
 }

@@ -49,6 +49,7 @@ add_library(winmm SHARED
     src/core/engine.cpp
     src/core/engine_pass.cpp
     src/core/provider.cpp
+    src/core/suggest.cpp
     src/core/table_patch.cpp
     src/core/tbcr_patch.cpp
     src/core/value.cpp
@@ -58,10 +59,13 @@ add_library(winmm SHARED
     src/formats/tbcr_schema.cpp
     src/formats/text_languages.cpp
     src/game/constants.cpp
+    src/game/unit.cpp
     src/game/unit_cap.cpp
     src/host/api_host.cpp
+    src/host/callbacks.cpp
     src/host/client_session.cpp
     src/host/definitions.cpp
+    src/host/event_script.cpp
     src/host/mod_client.cpp
     src/host/mods.cpp
     src/host/tbcr_service.cpp
@@ -92,6 +96,7 @@ add_library(winmm SHARED
     src/unreal/function_hooks.cpp
     src/unreal/game_services.cpp
     src/unreal/managed_value_bridge.cpp
+    src/unreal/materials.cpp
     src/unreal/message_definition_provider.cpp
     src/unreal/mmi_source_publisher.cpp
     src/unreal/object_discovery.cpp

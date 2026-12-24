@@ -1,9 +1,9 @@
 # Your first script
 
 JSON says what the game's data is. A Lua script is for everything with a "when" or an "if" in it: when a save loads, if this is a
-Godborn run, ten more for each level. Players install nothing extra, Lua is inside Infinifusion.
+Godborn game, ten more for each level. Players install nothing extra, Lua is inside Infinifusion.
 
-If a fixed value is all you need, stay with JSON. It is shorter, and it reloads while the game runs.
+If a fixed value is all you need, stay with JSON. It is shorter.
 
 A script is a file called `main.lua` in the mod's folder, next to `mod.json`. It can be alone there or together with JSON files.
 
@@ -44,13 +44,14 @@ Start the game, walk to another area, and look into `infinifusion.log`:
 
 ## What happened
 
-`main.lua` runs **once**, from top to bottom, when the game starts. After that, two things stay: what it changed, and the
+`main.lua` runs **once**, from top to bottom, when the game starts and again when you save the file. After that, two things stay: what it changed, and the
 functions it gave to an `on`.
 
 `infinifusion.tick.on(...)` is such an `on`. It says: run this function in every frame. There are others, for a call of a game
 function or for the moment the game works out somebody's HP.
 
-`smtvv.map_data.GetMapID()` asks the game a question. The game has 118 libraries of functions like that, and each is under `smtvv`.
+`smtvv.map_data.GetMapID()` asks the game a question. The game has 183 libraries of functions like that, and each is
+under `smtvv`. [The game's functions](../game/README.md) tells what every one of them does.
 
 > [!WARNING]
 > You can ask the game only **inside** such a function, not at the top of the file. `main.lua` runs while the game is still
@@ -109,11 +110,19 @@ An error in `main.lua` stops the whole mod, its JSON files too, and the log has 
 
 An error inside a function you gave to `on` ends only that run. The game goes on, and the function runs again the next time.
 
-After you change `main.lua`, restart the game. Only JSON reloads while it runs.
+After you change `main.lua`, save it. If the game runs, the script starts again from the top a moment later, and what the old one
+changed is taken back first. What it did in the game, such as giving you an item, stays done.
+
+## Let the editor help
+
+Infinifusion comes with files that make an editor complete the names of a script, show what each function does and mark a wrong
+name before the game runs. [How to set it up](https://github.com/mugenrei/infinifusion/tree/master/plugins/lua-completion) takes a
+minute in Visual Studio Code.
 
 ## Next
 
 - [Ask, change, call, watch](game.md): everything a script can do with the game.
 - [Fast and correct](timing.md): when things run, and the mistakes everybody makes.
-- [Game functions](functions.md): the ones I have used, with an example for each.
-- [A gift when a save loads](../cases/save-loaded.md) and [a new Miracle](../cases/new-miracle.md): whole mods.
+- [The game's functions](../game/README.md): all of them, by subject and by name.
+- [A gift when a save loads](../cases/save-loaded.md), [a new Miracle](../cases/new-miracle.md) and
+  [a small quest](../cases/first-request.md): whole mods.

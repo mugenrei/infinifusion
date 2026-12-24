@@ -21,5 +21,5 @@ void before_object_postload(void* object) noexcept;
 void after_object_postload(void* object) noexcept;
 void before_component_copy(void* actor, void* source) noexcept;
 void before_tbcr_parser(void* asset) noexcept;
-void execute_api_tick() noexcept;
+void execute_api_tick(float seconds) noexcept;
 }

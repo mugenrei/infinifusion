@@ -54,6 +54,7 @@ add_library(services STATIC
     ${ROOT}/src/core/engine.cpp
     ${ROOT}/src/core/engine_pass.cpp
     ${ROOT}/src/core/provider.cpp
+    ${ROOT}/src/core/suggest.cpp
     ${ROOT}/src/core/table_patch.cpp
     ${ROOT}/src/core/tbcr_patch.cpp
     ${ROOT}/src/core/value.cpp
@@ -63,10 +64,13 @@ add_library(services STATIC
     ${ROOT}/src/formats/tbcr_schema.cpp
     ${ROOT}/src/formats/text_languages.cpp
     ${ROOT}/src/game/constants.cpp
+    ${ROOT}/src/game/unit.cpp
     ${ROOT}/src/game/unit_cap.cpp
     ${ROOT}/src/host/api_host.cpp
+    ${ROOT}/src/host/callbacks.cpp
     ${ROOT}/src/host/client_session.cpp
     ${ROOT}/src/host/definitions.cpp
+    ${ROOT}/src/host/event_script.cpp
     ${ROOT}/src/host/mod_client.cpp
     ${ROOT}/src/host/mods.cpp
     ${ROOT}/src/host/tbcr_service.cpp
@@ -90,6 +94,7 @@ add_library(services STATIC
     ${ROOT}/src/unreal/function_hooks.cpp
     ${ROOT}/src/unreal/game_services.cpp
     ${ROOT}/src/unreal/managed_value_bridge.cpp
+    ${ROOT}/src/unreal/materials.cpp
     ${ROOT}/src/unreal/message_definition_provider.cpp
     ${ROOT}/src/unreal/mmi_source_publisher.cpp
     ${ROOT}/src/unreal/object_discovery.cpp

@@ -53,6 +53,24 @@ mod.define("unreal.data_table",
 - `remove` deletes the row and succeeds if it is already gone. It takes no `from`
   or `set`.
 
+## Where a row goes
+
+Most tables are asked for a row by its name, so its place does not matter. Some are
+read in order: the commands of an event script, or a list a menu shows. A new row
+goes to the end. `before` or `after` puts it beside another row, and moves a row that is there:
+
+```lua
+unreal.data_table { asset = "/Game/MyMod/Parameters", row = "Second", after = "First", set = { Cost = 5 } }
+unreal.data_table { asset = "/Game/MyMod/Parameters", row = "Third", after = "Second", set = { Cost = 6 } }
+```
+
+- The row it names can be one of the table or another mod's. If it is not there, was
+  refused or is removed, this row is refused too; one that is in the table keeps its place.
+- Several rows at one place stand in the order of their names, whichever mod they are
+  from. What goes `after` one of them stays with it.
+- The rows that move are taken out and put back by the engine's own functions, with the
+  values they had, and the order is read back.
+
 ## Values
 
 Each field takes a value of the [value model](REFERENCE.md#values). The game

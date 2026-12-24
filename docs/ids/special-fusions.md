@@ -2,7 +2,7 @@
 
 These are the special fusion recipes (`special_fusion` in the `unite` table). `sort_id` is the number of the recipe. The ingredients and the result are demon IDs, shown with the name from [demons](demons.md).
 
-All 62 base recipes use `sort_id` 0-61, so the next free number is 62. Write `{"$id": "recipe"}` and the framework picks one ([New entries](../concepts/new-entries.md)).
+All 62 base recipes use `sort_id` 0-61, so the next free number is 62. Write `{"$id": "recipe"}` and the framework picks one ([New entries](../concepts/new-entries.md)). What two demons become without a recipe, and how a fusion goes wrong, is in [the rules of fusion](../game/rules/fusion.md).
 
 | Sort ID | Result | Ingredients |
 | --- | --- | --- |

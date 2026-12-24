@@ -1,5 +1,6 @@
 #include "formats/tbcr_schema.hpp"
 #include "core/path_identity.hpp"
+#include "core/suggest.hpp"
 
 #include <algorithm>
 #include <array>
@@ -107,7 +108,8 @@ constexpr std::array<FieldSchema, 91> nkm_base_fields{{
     {"location_label.new_route_1", "i32", 456, 1, 1},
     {"location_label.new_route_2", "i32", 460, 1, 1},
 }};
-constexpr std::array<FieldSchema, 54> nkm_enemy_fields{{
+
+constexpr std::array<FieldSchema, 63> nkm_enemy_fields{{
     {"id", "i32", 0, 1, 1},
     {"level", "i32", 4, 1, 1},
     {"hp", "i32", 8, 1, 1},
@@ -117,14 +119,23 @@ constexpr std::array<FieldSchema, 54> nkm_enemy_fields{{
     {"stats.magic", "i32", 24, 1, 1},
     {"stats.agility", "i32", 28, 1, 1},
     {"stats.luck", "i32", 32, 1, 1},
+    {"is_recruitable", "u8", 38, 1, 1},
+    {"is_boss", "u8", 44, 1, 1},
+    {"turn_icons", "u8", 47, 1, 1},
+    {"normal_attack_power", "i32", 56, 1, 1},
     {"exp", "i32", 72, 1, 1},
     {"macca", "i32", 76, 1, 1},
+    {"ai", "i32", 84, 1, 1},
+    {"critical_bonus", "u8", 102, 1, 1},
     {"item_drops.1.item_id", "i32", 104, 1, 1},
     {"item_drops.1.chance", "i32", 108, 1, 1},
+    {"item_drops.1.event_flag", "i32", 112, 1, 1},
     {"item_drops.2.item_id", "i32", 116, 1, 1},
     {"item_drops.2.chance", "i32", 120, 1, 1},
+    {"item_drops.2.event_flag", "i32", 124, 1, 1},
     {"item_drops.3.item_id", "i32", 128, 1, 1},
     {"item_drops.3.chance", "i32", 132, 1, 1},
+    {"item_drops.3.event_flag", "i32", 136, 1, 1},
     {"skills", "i32", 140, 8, 1},
     {"auto_skills", "i32", 172, 4, 1},
     {"unique_skill", "i32", 188, 1, 1},
@@ -226,22 +237,256 @@ constexpr std::array<FieldSchema, 10> god_parameter_fields{{
     {"skill_id", "u8", 15, 1, 1},
     {"user_data", "i32", 16, 1, 1},
 }};
+
+constexpr std::array<FieldSchema, 2> extra_effect_fields{
+    {{"effect", "u32", 0, 1, 1}, {"value", "i32", 4, 1, 1}}};
+
+constexpr std::array<FieldSchema, 2> gauge_fields{{{"amount", "i32", 0, 1, 1}, {"random", "i32", 4, 1, 1}}};
+
+constexpr std::array<FieldSchema, 1> single_value_fields{{{"value", "i32", 0, 1, 1}}};
+constexpr std::array<FieldSchema, 6> reaction_fields{{
+    {"none", "i32", 0, 1, 1},
+    {"success", "i32", 4, 1, 1},
+    {"ask_again", "i32", 8, 1, 1},
+    {"end", "i32", 12, 1, 1},
+    {"leave", "i32", 16, 1, 1},
+    {"enemy_turn", "i32", 20, 1, 1},
+}};
+const std::array<TableSchema, 6> talk_tables{{{0, 4, "balance", single_value_fields},
+                                              {3, 4, "macca", single_value_fields},
+                                              {6, 24, "when_given", reaction_fields},
+                                              {7, 24, "when_refused", reaction_fields},
+                                              {8, 24, "when_missing", reaction_fields},
+                                              {9, 24, "when_stopped", reaction_fields}}};
 const std::array<TableSchema, 1> unite_tables{{{4, 12, "special_fusion", fusion_fields}}};
 const std::array<TableSchema, 1> god_parameter_tables{{{0, 20, "god_parameters", god_parameter_fields}}};
-const std::array<TableSchema, 2> nkm_tables{{{0, 464, "base", nkm_base_fields}, {1, 368, "enemy", nkm_enemy_fields}}};
 
-const std::array<TableSchema, 2> skill_tables{{{0, 196, "skills", skill_fields}, {6, 196, "skills_801", skill_fields}}};
+constexpr std::array<FieldSchema, 10> enemy_level_fields{{
+    {"recruitable.level", "i32", 0, 1, 1},
+    {"recruitable.exp", "i32", 4, 1, 1},
+    {"recruitable.macca", "i32", 8, 1, 1},
+    {"recruitable.hp", "i32", 12, 1, 1},
+    {"recruitable.stats", "i32", 16, 1, 1},
+    {"other.level", "i32", 20, 1, 1},
+    {"other.exp", "i32", 24, 1, 1},
+    {"other.macca", "i32", 28, 1, 1},
+    {"other.hp", "i32", 32, 1, 1},
+    {"other.stats", "i32", 36, 1, 1},
+}};
+
+constexpr std::array<FieldSchema, 3> godborn_fields{{
+    {"lowest_level", "i32", 0, 1, 1},
+    {"highest_level", "i32", 4, 1, 1},
+    {"item_drop_rate", "i32", 8, 1, 1},
+}};
+const std::array<TableSchema, 4> nkm_tables{{{0, 464, "base", nkm_base_fields},
+                                             {1, 368, "enemy", nkm_enemy_fields},
+                                             {3, 40, "enemy_levels", enemy_level_fields},
+                                             {4, 12, "godborn", godborn_fields}}};
+
+const std::array<TableSchema, 3> skill_tables{{{0, 196, "skills", skill_fields},
+                                               {3, 8, "extra_effects", extra_effect_fields},
+                                               {6, 196, "skills_801", skill_fields}}};
+const std::array<TableSchema, 1> battle_calc_tables{{{0, 8, "magatsuhi_gauge", gauge_fields}}};
 const std::array<TableSchema, 1> ui_tables{{{0, 44, "devils", ui_fields}}};
-const std::array<AssetSchema, 5> assets{{
+
+constexpr std::array<FieldSchema, 2> event_flag_fields{
+    {{"name", "ascii", 0, 32, 1}, {"id", "u32", 32, 1, 1}}};
+const std::array<TableSchema, 1> event_flag_tables{{{5, 36, "script", event_flag_fields}}};
+
+constexpr std::array<EnumSymbol, 2> mission_major_types{{
+    {"E_MISSION_MAJOR_TYPE::E_MISSION_MAJOR_MAIN", 0},
+    {"E_MISSION_MAJOR_TYPE::E_MISSION_MAJOR_SUB", 1},
+}};
+constexpr std::array<EnumSymbol, 6> mission_types{{
+    {"E_MISSION_TYPE::E_MISSION_TYPE_NONE", 0},
+    {"E_MISSION_TYPE::E_MISSION_TYPE_HUNT", 1},
+    {"E_MISSION_TYPE::E_MISSION_TYPE_DELIVERY", 2},
+    {"E_MISSION_TYPE::E_MISSION_TYPE_NAKAMA", 3},
+    {"E_MISSION_TYPE::E_MISSION_TYPE_TRAVEL", 4},
+    {"E_MISSION_TYPE::E_MISSION_TYPE_RECORD", 5},
+}};
+constexpr std::array<EnumSymbol, 3> mission_repeat_types{{
+    {"E_MISSION_REPEAT_TYPE::E_NONE", 0},
+    {"E_MISSION_REPEAT_TYPE::E_DELIVERY", 1},
+    {"E_MISSION_REPEAT_TYPE::E_TIME_ATTACK", 2},
+}};
+constexpr std::array<EnumSymbol, 12> mission_condition_types{{
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_NONE", 0},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_HUNT", 1},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_ITEM", 2},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_FLAG", 3},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_COUNT", 4},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_NAKAMA", 5},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_NAKAMA_LEVEL", 6},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_NAKAMA_SKILL", 7},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_PLAYER_SKILL", 8},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_COUNT_ONLY", 9},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_GROUP_HUNT", 10},
+    {"E_MISSION_COND_TYPE::E_MISSION_COND_GOD", 11},
+}};
+constexpr std::array<EnumSymbol, 23> map_icon_types{{
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_NONE", 0},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_ENEMY", 1},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_MISSION", 2},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_ACTOR", 3},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_MAGATSUKA", 4},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_RYUKETSU", 5},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_GOD", 6},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_TREASURE", 7},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_DOOR", 8},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_DG_OBJ", 9},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_TIME_STOP", 10},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_TIME_MOVE", 11},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_MIMAN", 12},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_RELIC", 13},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_CHANGE_AREA", 14},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_CLIMB_POINT", 15},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_DEVIL_STATUE", 16},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_GARDEN_DEVIL", 17},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_ROTATE_SWITCH", 18},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_DOOR_SWITCH", 19},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_COASTER", 20},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_AOGAMI_DEBRIS", 21},
+    {"E_MINIMAP_POI_TYPE::E_MINIMAP_POI_TYPE_LANDMARK", 22},
+}};
+constexpr std::array<FieldSchema, 111> mission_fields{{
+    {"id", "u16", 0, 1, 1},
+    {"sort_id", "u16", 2, 1, 1},
+    {"options", "u8", 4, 1, 1},
+    {"major_type", "u8", 5, 1, 1, mission_major_types},
+    {"type", "u8", 6, 1, 1, mission_types},
+    {"repeat_type", "u8", 7, 1, 1, mission_repeat_types},
+    {"rewards.1.item_id", "u16", 8, 1, 1},
+    {"rewards.1.count", "u16", 10, 1, 1},
+    {"rewards.2.item_id", "u16", 12, 1, 1},
+    {"rewards.2.count", "u16", 14, 1, 1},
+    {"rewards.3.item_id", "u16", 16, 1, 1},
+    {"rewards.3.count", "u16", 18, 1, 1},
+    {"rewards.4.item_id", "u16", 20, 1, 1},
+    {"rewards.4.count", "u16", 22, 1, 1},
+    {"reward_macca", "i32", 24, 1, 1},
+    {"reward_exp", "i32", 28, 1, 1},
+    {"conditions.1.type", "u8", 32, 1, 1, mission_condition_types},
+    {"conditions.1.id", "i32", 36, 1, 1},
+    {"conditions.1.count", "i32", 40, 1, 1},
+    {"conditions.1.event_flag", "i32", 44, 1, 1},
+    {"conditions.2.type", "u8", 48, 1, 1, mission_condition_types},
+    {"conditions.2.id", "i32", 52, 1, 1},
+    {"conditions.2.count", "i32", 56, 1, 1},
+    {"conditions.2.event_flag", "i32", 60, 1, 1},
+    {"conditions.3.type", "u8", 64, 1, 1, mission_condition_types},
+    {"conditions.3.id", "i32", 68, 1, 1},
+    {"conditions.3.count", "i32", 72, 1, 1},
+    {"conditions.3.event_flag", "i32", 76, 1, 1},
+    {"conditions.4.type", "u8", 80, 1, 1, mission_condition_types},
+    {"conditions.4.id", "i32", 84, 1, 1},
+    {"conditions.4.count", "i32", 88, 1, 1},
+    {"conditions.4.event_flag", "i32", 92, 1, 1},
+    {"completion_flags", "i32", 96, 3, 1},
+    {"cleared_flags", "i32", 108, 3, 1},
+    {"conditions_flag", "i32", 120, 1, 1},
+    {"entry_flag", "i32", 124, 1, 1},
+    {"required_missions", "u16", 128, 3, 1},
+    {"required_level", "u16", 134, 1, 1},
+    {"required_flag", "i32", 136, 1, 1},
+    {"required_flag_old_route", "i32", 140, 1, 1},
+    {"required_flag_new_route", "i32", 144, 1, 1},
+    {"time_limit", "i32", 148, 1, 1},
+    {"time_limit_flag", "i32", 152, 1, 1},
+    {"location_names", "i32", 156, 3, 1},
+    {"map_icons.1.type", "u8", 168, 1, 1, map_icon_types},
+    {"map_icons.1.map", "u16", 172, 1, 1},
+    {"map_icons.1.area", "u16", 174, 1, 1},
+    {"map_icons.1.data", "i32", 176, 1, 1},
+    {"map_icons.2.type", "u8", 180, 1, 1, map_icon_types},
+    {"map_icons.2.map", "u16", 184, 1, 1},
+    {"map_icons.2.area", "u16", 186, 1, 1},
+    {"map_icons.2.data", "i32", 188, 1, 1},
+    {"map_icons.3.type", "u8", 192, 1, 1, map_icon_types},
+    {"map_icons.3.map", "u16", 196, 1, 1},
+    {"map_icons.3.area", "u16", 198, 1, 1},
+    {"map_icons.3.data", "i32", 200, 1, 1},
+    {"map_icons.4.type", "u8", 204, 1, 1, map_icon_types},
+    {"map_icons.4.map", "u16", 208, 1, 1},
+    {"map_icons.4.area", "u16", 210, 1, 1},
+    {"map_icons.4.data", "i32", 212, 1, 1},
+    {"map_icons.5.type", "u8", 216, 1, 1, map_icon_types},
+    {"map_icons.5.map", "u16", 220, 1, 1},
+    {"map_icons.5.area", "u16", 222, 1, 1},
+    {"map_icons.5.data", "i32", 224, 1, 1},
+    {"map_icons.6.type", "u8", 228, 1, 1, map_icon_types},
+    {"map_icons.6.map", "u16", 232, 1, 1},
+    {"map_icons.6.area", "u16", 234, 1, 1},
+    {"map_icons.6.data", "i32", 236, 1, 1},
+    {"map_icons.7.type", "u8", 240, 1, 1, map_icon_types},
+    {"map_icons.7.map", "u16", 244, 1, 1},
+    {"map_icons.7.area", "u16", 246, 1, 1},
+    {"map_icons.7.data", "i32", 248, 1, 1},
+    {"map_icons.8.type", "u8", 252, 1, 1, map_icon_types},
+    {"map_icons.8.map", "u16", 256, 1, 1},
+    {"map_icons.8.area", "u16", 258, 1, 1},
+    {"map_icons.8.data", "i32", 260, 1, 1},
+    {"map_icons.9.type", "u8", 264, 1, 1, map_icon_types},
+    {"map_icons.9.map", "u16", 268, 1, 1},
+    {"map_icons.9.area", "u16", 270, 1, 1},
+    {"map_icons.9.data", "i32", 272, 1, 1},
+    {"map_icons.10.type", "u8", 276, 1, 1, map_icon_types},
+    {"map_icons.10.map", "u16", 280, 1, 1},
+    {"map_icons.10.area", "u16", 282, 1, 1},
+    {"map_icons.10.data", "i32", 284, 1, 1},
+    {"map_icons.11.type", "u8", 288, 1, 1, map_icon_types},
+    {"map_icons.11.map", "u16", 292, 1, 1},
+    {"map_icons.11.area", "u16", 294, 1, 1},
+    {"map_icons.11.data", "i32", 296, 1, 1},
+    {"map_icons.12.type", "u8", 300, 1, 1, map_icon_types},
+    {"map_icons.12.map", "u16", 304, 1, 1},
+    {"map_icons.12.area", "u16", 306, 1, 1},
+    {"map_icons.12.data", "i32", 308, 1, 1},
+    {"map_icons.13.type", "u8", 312, 1, 1, map_icon_types},
+    {"map_icons.13.map", "u16", 316, 1, 1},
+    {"map_icons.13.area", "u16", 318, 1, 1},
+    {"map_icons.13.data", "i32", 320, 1, 1},
+    {"map_icons.14.type", "u8", 324, 1, 1, map_icon_types},
+    {"map_icons.14.map", "u16", 328, 1, 1},
+    {"map_icons.14.area", "u16", 330, 1, 1},
+    {"map_icons.14.data", "i32", 332, 1, 1},
+    {"map_icons.15.type", "u8", 336, 1, 1, map_icon_types},
+    {"map_icons.15.map", "u16", 340, 1, 1},
+    {"map_icons.15.area", "u16", 342, 1, 1},
+    {"map_icons.15.data", "i32", 344, 1, 1},
+    {"map_icons.16.type", "u8", 348, 1, 1, map_icon_types},
+    {"map_icons.16.map", "u16", 352, 1, 1},
+    {"map_icons.16.area", "u16", 354, 1, 1},
+    {"map_icons.16.data", "i32", 356, 1, 1},
+    {"report_map", "i32", 360, 1, 1},
+    {"report_area", "i32", 364, 1, 1},
+    {"recommended_level", "i32", 368, 1, 1},
+}};
+const std::array<TableSchema, 1> mission_tables{{{0, 372, "missions", mission_fields}}};
+const std::array<AssetSchema, 9> assets{{
     {"/Game/Blueprints/Gamedata/BinTable/Unite/UniteTable.UniteTable", "unite", unite_tables},
     {"/Game/Blueprints/Gamedata/BinTable/Devil/NKMBaseTable.NKMBaseTable", "nkm_base", nkm_tables},
     {"/Game/Blueprints/Gamedata/BinTable/Battle/Skill/SkillData.SkillData", "skill_data", skill_tables},
+    {"/Game/Blueprints/Gamedata/BinTable/Battle/Calc/BattleCalcTable.BattleCalcTable", "battle_calc",
+     battle_calc_tables},
+    {"/Game/Blueprints/Gamedata/BinTable/Battle/Talk/Table/TalkBaseData.TalkBaseData", "talk_base",
+     talk_tables},
     {"/Game/Blueprints/Gamedata/BinTable/UIGraphcis/DevilUIGraphicsTable.DevilUIGraphicsTable",
      "devil_ui_graphics", ui_tables},
     {"/Game/Blueprints/Gamedata/BinTable/GodParameter/Table/GodParameterDataTable.GodParameterDataTable",
      "god_parameter_data", god_parameter_tables},
+    {"/Game/Blueprints/Gamedata/BinTable/Event/EventFlagTable.EventFlagTable", "event_flag",
+     event_flag_tables},
+    {"/Game/Blueprints/Gamedata/BinTable/Mission/MissionTable.MissionTable", "mission", mission_tables},
 }};
 
+template <class List, class Name> std::vector<std::string> names_of(const List& list, Name name) {
+    std::vector<std::string> out;
+    for (const auto& item : list)
+        out.emplace_back(item.*name);
+    return out;
+}
 core::Result<core::FieldType> primitive(std::string_view name) {
     core::FieldType result;
     if (name == "u8" || name == "bytes") {
@@ -282,12 +527,24 @@ core::Result<core::FieldType> named_type(const FieldSchema& field) {
     result->enum_signed = result->kind == core::ScalarKind::SignedInt;
     result->kind = core::ScalarKind::Enum;
     result->enum_numeric_allowed = true;
+    result->enum_type = field.symbols[0].name.substr(0, field.symbols[0].name.find("::"));
     for (const auto& symbol : field.symbols)
         result->enum_entries.push_back({std::string(symbol.name), symbol.value});
     return result;
 }
 }
 
+std::string no_asset(std::string_view selector) {
+    return "asset is a path such as /Game/Folder/Name.Name or a known name" +
+           core::known_names(selector, names_of(assets, &AssetSchema::alias)) + ", not \"" +
+           std::string(selector) + "\"";
+}
+std::string no_table(const AssetSchema* asset, std::string_view name) {
+    return (asset ? std::string(asset->alias) : "this asset") + " has no table called \"" +
+           std::string(name) + "\"" +
+           (asset ? core::known_names(name, names_of(asset->tables, &TableSchema::alias)) : "") +
+           "; the others go by their number";
+}
 const AssetSchema* asset(std::string_view selector) noexcept {
     for (const auto& item : assets)
         if (selector == item.alias || core::PathEqual{}(selector, item.path))
@@ -335,7 +592,10 @@ core::Result<Write> encode_named(const TableSchema& schema, std::string_view pro
     const auto field = std::find_if(schema.fields.begin(), schema.fields.end(),
                                     [&](const FieldSchema& item) { return item.property == property; });
     if (field == schema.fields.end())
-        return core::make_error(ErrorCode::PathNotFound, "Unknown TBCR field: " + std::string(property));
+        return core::make_error(
+            ErrorCode::PathNotFound,
+            std::string(schema.alias) + " has no " + std::string(property) +
+                core::known_names(property, names_of(schema.fields, &FieldSchema::property)));
     Write output{std::string(property), field->offset, std::string(field->type), {}};
     if (field->type == "ascii") {
         if (values.size() != 1 || values[0].kind() != core::ValueKind::String)
@@ -356,16 +616,6 @@ core::Result<Write> encode_named(const TableSchema& schema, std::string_view pro
             return descriptor.error();
         for (const auto& value : values) {
             auto encoded = core::encode_value(value, descriptor.value());
-            if (!encoded && encoded.error().code == ErrorCode::UnknownEnumSymbol) {
-                std::string names;
-                for (const auto& symbol : field->symbols) {
-                    const auto prefix = symbol.name.rfind("::");
-                    names += (names.empty() ? "" : ", ") +
-                             std::string(symbol.name.substr(prefix == symbol.name.npos ? 0 : prefix + 2));
-                }
-                return core::make_error(ErrorCode::UnknownEnumSymbol,
-                                        "takes one of " + names + ", or its number");
-            }
             if (!encoded)
                 return encoded.error();
             output.bytes.insert(output.bytes.end(), encoded->bytes.begin(), encoded->bytes.end());

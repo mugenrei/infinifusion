@@ -104,4 +104,5 @@ if infinifusion.supports("smtvv.stat_item_limit") then
 end
 ```
 
-On the Switch I have only started this version and loaded a save so far. Test your mod there, if you say it works there.
+On the Switch test mods and the [example quest](../cases/first-request.md) worked; a battle was not checked yet. Test your mod there, if
+you say it works there.

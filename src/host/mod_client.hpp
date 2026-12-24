@@ -20,7 +20,9 @@ public:
     ModClient(const ModClient&) = delete;
     ModClient& operator=(const ModClient&) = delete;
 
-    bool start(const std::filesystem::path& folder, json_mods::Mod files);
+    bool start(json_mods::Mod files);
+
+    static std::string script_error(const json_mods::Mod& files);
 
     bool redefine(json_mods::Mod files);
 
@@ -36,7 +38,7 @@ private:
         std::vector<json_mods::Definition> definitions;
         sdk::DefinitionLog log;
     };
-    bool begin(const std::filesystem::path& folder);
+    bool begin();
 
     std::string define(const std::vector<json_mods::Definition>& definitions);
     void observe();

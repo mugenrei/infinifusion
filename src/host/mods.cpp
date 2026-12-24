@@ -8,12 +8,11 @@ namespace {
 using State = ClientSession::State;
 
 std::string seen_key(const json_mods::Mod& files) {
-    return files.fingerprint + (files.lua ? "\nlua" : "") + (files.enabled ? "" : "\ndisabled") + "\n" +
-           files.error;
+    return files.fingerprint + (files.enabled ? "" : "\ndisabled") + "\n" + files.error;
 }
 
-bool same_identity(const json_mods::Mod& a, const json_mods::Mod& b) {
-    return a.id == b.id && a.name == b.name && a.priority == b.priority && a.lua == b.lua;
+bool same_start(const json_mods::Mod& a, const json_mods::Mod& b) {
+    return a.id == b.id && a.name == b.name && a.priority == b.priority && a.script == b.script;
 }
 }
 
@@ -33,21 +32,21 @@ ModClient* Mods::find(std::string_view folder) {
     return found == mods_.end() ? nullptr : found->second.client.get();
 }
 
-std::vector<Mods::Read> Mods::read(std::string& fingerprint) {
-    std::vector<Read> out;
-    for (auto& path : json_mods::folders(directory_)) {
+std::vector<json_mods::Mod> Mods::read(std::string& fingerprint) {
+    std::vector<json_mods::Mod> out;
+    for (const auto& path : json_mods::folders(directory_)) {
         auto files = json_mods::read(path);
         const auto key = seen_key(files);
         fingerprint.append(std::to_string(files.folder.size())).append(":").append(files.folder);
         fingerprint.append(std::to_string(key.size())).append(":").append(key);
-        out.push_back({std::move(path), std::move(files)});
+        out.push_back(std::move(files));
     }
     return out;
 }
 
 bool Mods::start() {
     std::string fingerprint;
-    std::vector<Read> next;
+    std::vector<json_mods::Mod> next;
     try {
         next = read(fingerprint);
     } catch (const std::exception& e) {
@@ -85,7 +84,7 @@ void Mods::poll(bool reload, bool scan) {
     if (!scan && !reload_)
         return;
     std::string fingerprint;
-    std::vector<Read> next;
+    std::vector<json_mods::Mod> next;
     try {
         next = read(fingerprint);
     } catch (const std::exception& e) {
@@ -116,11 +115,11 @@ void Mods::poll(bool reload, bool scan) {
     apply(std::move(next), std::exchange(reload_, false));
 }
 
-void Mods::apply(std::vector<Read> next, bool reload) {
+void Mods::apply(std::vector<json_mods::Mod> next, bool reload) {
 
     std::set<std::string, std::less<>> present;
     for (const auto& item : next)
-        present.insert(item.files.folder);
+        present.insert(item.folder);
     for (auto it = mods_.begin(); it != mods_.end();) {
         if (present.contains(it->first)) {
             ++it;
@@ -132,20 +131,20 @@ void Mods::apply(std::vector<Read> next, bool reload) {
         it = mods_.erase(it);
     }
     for (auto& item : next) {
-        if (item.files.enabled)
+        if (item.enabled)
             continue;
-        auto& entry = mods_[item.files.folder];
-        entry.seen = seen_key(item.files);
-        waiting_.erase(item.files.folder);
+        auto& entry = mods_[item.folder];
+        entry.seen = seen_key(item);
+        waiting_.erase(item.folder);
         if (entry.client)
             retire(entry, "disabled in mod.json");
     }
     for (auto& item : next) {
-        if (!item.files.enabled)
+        if (!item.enabled)
             continue;
-        const auto folder = item.files.folder;
+        const auto folder = item.folder;
         auto& entry = mods_[folder];
-        const auto key = seen_key(item.files);
+        const auto key = seen_key(item);
         const bool changed = entry.seen != key;
         entry.seen = key;
         if (const auto waiting = waiting_.find(folder); waiting != waiting_.end()) {
@@ -155,25 +154,29 @@ void Mods::apply(std::vector<Read> next, bool reload) {
         if (!changed && !(reload && !running(entry)))
             continue;
         if (running(entry)) {
-            if (!item.files.error.empty() || same_identity(entry.client->files(), item.files)) {
-                entry.client->redefine(std::move(item.files));
+            if (!item.error.empty() || same_start(entry.client->files(), item)) {
+                entry.client->redefine(std::move(item));
                 continue;
             }
-            retire(entry, "mod.json changed or main.lua was added or removed; it starts again");
+            if (const auto refused = ModClient::script_error(item); !refused.empty()) {
+                log(item.id, 2, "kept its previous version: " + refused);
+                continue;
+            }
+            retire(entry, "mod.json or main.lua changed; it starts again");
         } else if (entry.client)
             retire(entry, {});
         launch(folder, std::move(item));
     }
 }
 
-void Mods::launch(const std::string& folder, Read item) {
+void Mods::launch(const std::string& folder, json_mods::Mod files) {
 
-    const auto& id = item.files.id;
+    const auto& id = files.id;
     if (std::any_of(stopping_.begin(), stopping_.end(), [&](const auto& client) {
             return client->session().state() == State::Stopping &&
                    (client->files().folder == folder || (!id.empty() && client->files().id == id));
         })) {
-        waiting_.insert_or_assign(folder, std::move(item));
+        waiting_.insert_or_assign(folder, std::move(files));
         return;
     }
     if (!id.empty())
@@ -187,7 +190,7 @@ void Mods::launch(const std::string& folder, Read item) {
             }
     auto& entry = mods_[folder];
     entry.client = std::make_unique<ModClient>(api_, log_);
-    entry.client->start(item.path, std::move(item.files));
+    entry.client->start(std::move(files));
 }
 
 void Mods::retire(Entry& entry, std::string_view reason) {

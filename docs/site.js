@@ -1,5 +1,5 @@
-// The site's settings and its two additions to docsify: the theme button, and on the ID pages
-// a filter and copy buttons. No build step: this file is served as it is.
+// The site's settings and its two additions to docsify: the theme button, and on the long lists
+// a filter, with copy buttons on the ID pages. No build step: this file is served as it is.
 
 // Pages that moved. An old address goes to the page, and the section, that has its content now.
 const moved = {
@@ -9,6 +9,7 @@ const moved = {
   'assets/cameras/(\\w+)': '/assets/cameras?id=$1',
   'assets/garden/(\\w+)': '/assets/demon-haunt?id=$1',
   'assets/localization/(\\w+)': '/assets/names-and-profiles?id=$1',
+  'lua/functions': '/game/',
   'assets/demons/(DevilAssetTable|DevilMsgTable|EventUnitePosition)': '/assets/demon-setup?id=$1',
 };
 function follow() {
@@ -39,11 +40,11 @@ function themeButton() {
 // Lower case, without accents, so "tzitzimitl" and "qadistu" find what they mean.
 const plain = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-function idList(article) {
+function filterList(article, ids) {
   // An ID list starts with a number; a table that explains the page does not.
   const tables = [...article.querySelectorAll('table')]
-    .filter(table => /^\d+$/.test(table.tBodies[0].rows[0].cells[0].textContent.trim()));
-  for (const table of tables) {
+    .filter(table => !ids || /^\d+$/.test(table.tBodies[0].rows[0].cells[0].textContent.trim()));
+  for (const table of ids ? tables : []) {
     const entry = [...table.querySelectorAll('th')].findIndex(th => th.textContent === 'Entry');
     for (const row of table.tBodies[0].rows)
       for (const cell of row.cells)
@@ -61,7 +62,7 @@ function idList(article) {
   const box = document.createElement('form');
   box.className = 'filter';
   box.innerHTML = '<label for="filter">Find in this list</label>' +
-    '<input id="filter" type="search" autocomplete="off" spellcheck="false" placeholder="A name, a number or a label">' +
+    '<input id="filter" type="search" autocomplete="off" spellcheck="false" placeholder="' + (ids ? 'A name, a number or a label' : 'Part of a name, or what it does') + '">' +
     '<output for="filter"></output>';
   const [input, output] = [box.querySelector('input'), box.querySelector('output')];
 
@@ -70,7 +71,7 @@ function idList(article) {
     let shown = 0;
     rows.forEach((row, i) => {
       // A bare number is an ID, and finds the IDs that start with it.
-      const fits = words.every(word => /^\d+$/.test(word)
+      const fits = words.every(word => ids && /^\d+$/.test(word)
         ? row.cells[0].textContent.startsWith(String(Number(word))) : texts[i].includes(word));
       row.hidden = !fits;
       shown += fits;
@@ -110,19 +111,36 @@ function idList(article) {
   apply();
 }
 
+// The function pages' sidebar has over 500 links: only its first two groups and the open page's own stay open.
+// docsify hands a group's state on by its place, so the guides' sidebar is opened again after it.
+let folded = false;
+function foldSidebar(game) {
+  document.querySelectorAll('.sidebar-nav .group-toggle').forEach((title, i) => {
+    const group = title.parentElement;
+    const open = !game || i < 2 || !!group.querySelector('.active');
+    group.classList.toggle('collapse', !open);
+    title.setAttribute('aria-expanded', open);
+  });
+  const active = document.querySelector('.sidebar-nav li.active');
+  const sidebar = document.querySelector('.sidebar');
+  if (active) sidebar.scrollTop += active.getBoundingClientRect().top - sidebar.clientHeight / 3;
+}
+
 window.$docsify = {
   name: '<img class="for-dark" src="logo.svg" alt="Infinifusion"><img class="for-light" src="logo-light.svg" alt="Infinifusion">',
   nameLink: '#/',
   homepage: 'README.md',
   loadSidebar: true,
-  alias: { '/.*/_sidebar.md': '/_sidebar.md' },
+  // The game's functions have a sidebar, and so a search, of their own.
+  alias: { '/game/(.*/)?_sidebar.md': '/game/_sidebar.md', '/.*/_sidebar.md': '/_sidebar.md' },
   relativePath: true,
   subMaxLevel: 2,
   maxLevel: 3,
   auto2top: true,
   collapsibleSidebarGroups: true,
   search: {
-    namespace: 'infinifusion-2',
+    namespace: 'infinifusion-3',
+    pathNamespaces: ['/game'],
     placeholder: 'Search the site',
     noData: 'Nothing found',
     depth: 3,
@@ -137,22 +155,28 @@ window.$docsify = {
         const home = /^\/(README)?$/.test(vm.route.path);
         document.title = home || !heading ? 'Infinifusion' : `${heading.textContent.trim()} - Infinifusion`;
         document.body.classList.toggle('home', home);
-        const list = /^\/ids\/(?!README$)./.test(vm.route.path);
+        const ids = /^\/ids\/(?!README$)./.test(vm.route.path);
+        const list = ids || /^\/game\/(engine\/)?functions$/.test(vm.route.path);
         document.body.classList.toggle('wide', list);
         article.classList.remove('filtering'); // The element outlives its page.
-        for (const table of article.querySelectorAll('table')) {
+        const frames = [...article.querySelectorAll('table')].map(table => {
           const frame = document.createElement('div');
           frame.className = 'table';
           table.replaceWith(frame);
           frame.append(table);
-          // Wider than the page: it scrolls by itself, so the keyboard must be able to reach it.
-          if (frame.scrollWidth > frame.clientWidth) {
-            frame.tabIndex = 0;
-            frame.setAttribute('role', 'region');
-            frame.setAttribute('aria-label', 'Table');
-          }
+          return frame;
+        });
+        // Wider than the page: it scrolls by itself, so the keyboard must be able to reach it.
+        // All are measured before any is changed: a page has up to 470, and each change costs a layout.
+        for (const frame of frames.filter(frame => frame.scrollWidth > frame.clientWidth)) {
+          frame.tabIndex = 0;
+          frame.setAttribute('role', 'region');
+          frame.setAttribute('aria-label', 'Table');
         }
-        if (list) idList(article);
+        if (list) filterList(article, ids);
+        const game = vm.route.path.startsWith('/game/');
+        if (game || folded) foldSidebar(game);
+        folded = game;
         // On a phone the open menu covers the page. docsify keeps it open where a page has sections.
         if (matchMedia('(max-width: 640px)').matches && document.querySelector('.sidebar.show'))
           document.querySelector('.sidebar-toggle').click();

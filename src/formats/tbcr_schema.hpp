@@ -43,6 +43,9 @@ struct Write {
 
 const AssetSchema* asset(std::string_view selector) noexcept;
 std::string canonical_asset(std::string_view selector);
+
+std::string no_asset(std::string_view selector);
+std::string no_table(const AssetSchema* asset, std::string_view name);
 const TableSchema* table(const AssetSchema& schema, std::string_view alias) noexcept;
 const TableSchema* table(const AssetSchema& schema, std::uint32_t index) noexcept;
 

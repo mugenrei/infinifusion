@@ -6,34 +6,44 @@ asset in [FModel](https://fmodel.app), look at its type, and this table tells yo
 | FModel shows | It is | Service |
 | --- | --- | --- |
 | `DataTable`, a list of named rows | A [data table](data-tables.md) | `unreal.data_table` |
+| `DataTable` with a `Command` in each row | What an NPC or a scene does, an [event script](../game/rules/event-scripts.md) | `smtvv.event_script` |
 | `ScriptMessageAsset`, with `Messages` and labels | [Game text](script-messages.md) | `smtvv.script_message` |
 | `MMIAsset`, with a block of bytes | A [binary table](tbcr-records.md) (TBCR) | `smtvv.tbcr` |
 | A Blueprint: `BlueprintGeneratedClass`, `Default__...`, components | An object with [properties](blueprint-properties.md) | `unreal.object` |
 | `SkeletalMesh`, `Texture2D`, `AnimSequence`, sounds | A real asset, and that [needs a pak](#what-still-needs-a-pak) | |
 
-Two things you can change are not assets at all:
+Some things you can change are not assets at all:
 
 | What | It is | Service |
 | --- | --- | --- |
 | `r.BloomQuality` and the like | A [console variable](console-variables.md) of the engine | `unreal.console_variable` |
 | The 999 limit of HP and MP | A [rule in the game's code](../cases/hp-cap.md) | `smtvv.unit_cap` |
+| Something the save should remember | A [flag](../EVENT-SERVICES.md#smtvvevent_flag) | `smtvv.event_flag` |
+| The colour or glow of a figure on the map | A [material](../REFERENCE.md#unrealmaterial) it shows | `unreal.material` |
 
 ## I want to change...
 
 | This | Look here |
 | --- | --- |
 | A demon's stats, skills, affinities, race | [NKMBaseTable](../assets/demons/NKMBaseTable.md) |
+| An enemy's HP, EXP, Macca, drops | [NKMBaseTable](../assets/demons/NKMBaseTable.md#table-enemy) |
+| The enemies of a Godborn game | [NKMBaseTable](../assets/demons/NKMBaseTable.md#table-godborn) |
 | A skill's power, cost, hits, ailments | [SkillData](../assets/skills/SkillData.md) |
 | A name, a profile, a skill's description | [Names and profiles](../assets/names-and-profiles.md) |
 | A special fusion | [UniteTable](../assets/fusion/UniteTable.md) |
+| Accidents and prices of fusion | [The rules of fusion](../game/rules/fusion.md#what-a-mod-can-do) |
+| What demons ask for when you talk to them | [TalkBaseData](../assets/battle/TalkBaseData.md) |
+| How the Magatsuhi gauge fills | [BattleCalcTable](../assets/battle/BattleCalcTable.md) |
 | A demon's size, reach, attack | Its Blueprint: [Resizing a demon](../cases/resize-a-demon.md) |
 | How a demon is framed on a screen | [Cameras](../assets/cameras.md) |
 | The camera while you walk | [Cameras](../assets/cameras.md#playercamerainitparamtbl) |
 | A demon in the Demon Haunt | [Demon Haunt](../assets/demon-haunt.md) |
 | Which model a demon uses, its lines, the fusion scene | [Model, lines and fusion scene](../assets/demon-setup.md) |
 | A portrait | [DevilUIGraphicsTable](../assets/demons/DevilUIGraphicsTable.md) |
-| A Miracle | [A new Miracle](../cases/new-miracle.md) |
+| A Miracle | Its price: [GodParameterDataTable](../assets/miracles/GodParameterDataTable.md). One more: [a new Miracle](../cases/new-miracle.md) |
+| What an NPC says and does, a quest | [A First Request](../cases/first-request.md) |
 | Something that depends on what happens in the game | A script: [Lua](../lua/first-script.md) |
+| Something you don't know the workings of | [How the game works things out](../game/README.md#how-the-game-works-things-out) |
 
 ## What still needs a pak
 

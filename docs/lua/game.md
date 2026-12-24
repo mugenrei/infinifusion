@@ -12,8 +12,8 @@ A script can do four things with the game. This page has the usual way to do eac
 
 ## Change data
 
-Every service from the JSON side is a function: `unreal.object`, `unreal.data_table`, `unreal.console_variable`,
-`smtvv.script_message`, `smtvv.tbcr`, `smtvv.unit_cap`. In Lua you can keep what it returns and change your mind later:
+Every service from the JSON side is a function: `unreal.object`, `unreal.data_table`, `unreal.console_variable`, `unreal.material`,
+`smtvv.script_message`, `smtvv.tbcr`, `smtvv.unit_cap`, `smtvv.event_script`, `smtvv.event_flag`. In Lua you can keep what it returns and change your mind later:
 
 ```lua
 local bloom = unreal.console_variable { name = "r.BloomQuality", value = 0 }
@@ -113,17 +113,45 @@ end)
 - Give every argument, in order. If one is missing or wrong, the error says what the function takes, like
   `missing Num: ItemGet(ID: integer, Num: integer)`.
 - An enum value is its name as text: `"E_PLAYER_NAHOBINO"`.
-- If a function gives back several values, you get all of them: `local x, y, z = vectors.BreakVector(position)`.
+- If a function gives back several values, you get all of them: `local x, y, z = unreal.math.BreakVector(position)`.
 - A call really happens. If you give yourself an item, it is in your save the next time you save.
 
-Libraries of Unreal itself work too, by their path:
+Unreal's own libraries are under `unreal`, and [their functions](../game/engine/README.md) are explained too:
 
 ```lua
-local math_library = unreal.class("/Script/Engine.KismetMathLibrary")
 infinifusion.tick.on(function()
-    local sum = math_library.Add_VectorVector({ X = 1, Y = 2, Z = 3 }, { X = 10, Y = 0, Z = 0 })
+    local sum = unreal.math.Add_VectorVector({ X = 1, Y = 2, Z = 3 }, { X = 10, Y = 0, Z = 0 })
 end)
 ```
+
+## Finding a function
+
+[The game's functions](../game/README.md) has all 2,433 of them. Search there for what you want to do ("item", "level", "moon"), or
+open the library that sounds right. Each entry has what the function takes and gives, what it answered in the running game, and how
+sure we are.
+
+These are good ones to wait for:
+
+| When | Function |
+| --- | --- |
+| A save was loaded | [`smtvv.game_data.RestoreActivityIDfromGameData`](../game/game_data.md#restoreactivityidfromgamedata) |
+| A new game begins | [`smtvv.game_data`](../game/game_data.md)`.InitNewGame`, `.InitRenewalNewGame` (Newborn), `.InitReincarnationNewGame` (Reborn), `.InitCreationNewGame` (Godborn) |
+| The game hands out an item | [`smtvv.item_data.ItemGet`](../game/item_data.md#itemget) |
+| A flag is set or cleared | [`smtvv.event_flag.SetEventFlag`](../game/event_flag.md#seteventflag) |
+| A Miracle is learned | [`smtvv.god_parameter.GodParameterSkillLearning`](../game/god_parameter.md#godparameterskilllearning) |
+
+To see when a function runs and with what, wait for it, log its inputs and do the thing in the game:
+
+```lua
+smtvv.item_data.ItemGet.on("pre", function(call)
+    infinifusion.log("ItemGet", call.ID, call.Num)
+end)
+```
+
+A wrong name is an error that lists the names that come close. To see who calls what, open the paks in [FModel](https://fmodel.app) and
+look at the Blueprint that does what you want: a `BPL_` name is a library, `BPL_ItemData` is `smtvv.item_data`.
+
+Test on a save you don't need. A function that no mod has called before can do anything.
 
 ## Read an object
 
@@ -141,6 +169,8 @@ end)
 | `unreal.object.call(path, "Function", ...)` | Calls a function of that object |
 | `unreal.object.find { class = "/Script/UMG.Image" }` | The paths of all loaded objects of a class |
 | `unreal.console_variable.get("r.BloomQuality")` | The value of a console variable |
+| `unreal.material.get(actor)` | The [materials](../REFERENCE.md#unrealmaterial) an actor shows, with all their parameters |
+| `smtvv.unit.get("E_PLAYER_NAHOBINO")` | A [unit of the party](../REFERENCE.md#a-unit-of-the-party) as it is now: HP, MP, whether it fights, its actor |
 
 An object that is not loaded is an error. `pcall`, as above, lets the script go on.
 
@@ -151,9 +181,8 @@ it goes back when your mod is removed.
 that stand in the world, this is much faster:
 
 ```lua
-local statics = unreal.class("/Script/Engine.GameplayStatics")
 infinifusion.tick.on(function()
-    local settings = statics.GetAllActorsOfClass("/Script/Engine.WorldSettings")
+    local settings = unreal.gameplay_statics.GetAllActorsOfClass("/Script/Engine.WorldSettings")
 end)
 ```
 

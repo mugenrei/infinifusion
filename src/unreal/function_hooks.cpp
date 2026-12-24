@@ -3,7 +3,6 @@
 #include "host/values.hpp"
 #include "platform/services.hpp"
 #include "unreal/object_reflection.hpp"
-#include "unreal/property_scalar.hpp"
 #include "unreal/reflected_name.hpp"
 #include "unreal/value_reader.hpp"
 
@@ -26,7 +25,6 @@ using Native = ScriptCallLayout::Native;
 using Code = core::ErrorCode;
 constexpr std::string_view pre_point = "unreal.function.pre";
 constexpr std::string_view post_point = "unreal.function.post";
-constexpr std::uint64_t parameter_flag = 0x80, const_flag = 0x2, out_flag = 0x100, return_flag = 0x400;
 constexpr std::uint32_t native_function_flag = 0x400;
 
 template <class T> T& at(void* base, std::ptrdiff_t offset) noexcept {
@@ -59,6 +57,7 @@ struct Hook {
     std::vector<void*> fields;
     std::size_t parameter_bytes{};
     bool script{};
+    bool of_interface{};
     std::atomic<bool> wanted{};
     bool frame_failure_logged{}, argument_mismatch_logged{};
     std::atomic<bool> skip_logged{};
@@ -97,7 +96,10 @@ struct FunctionHooks::Impl : private ObjectReflection {
 
     std::map<std::string, Hook*, std::less<>> by_path_;
     std::map<std::string, ObjectDiscovery::Resolved, std::less<>> inheritors_;
-    std::map<std::string, std::string, std::less<>> waiting_, rejected_;
+    std::map<std::string, std::string, std::less<>> rejected_;
+    std::map<std::string, std::vector<std::string>, std::less<>> waiting_;
+    std::vector<std::string> arrived_;
+    std::string last_asked_;
     std::uint64_t generation_{~0ull};
     std::chrono::steady_clock::time_point next_retry_{}, next_check_{};
 
@@ -114,10 +116,13 @@ struct FunctionHooks::Impl : private ObjectReflection {
     class CallFrame;
     bool enable();
     void tick(std::chrono::steady_clock::time_point now);
-    Hook* install(const std::string& path);
+    void attach(const std::string& target);
+    void look_again(std::chrono::steady_clock::time_point now);
+    core::Result<Hook*> install(const std::string& path);
     core::Result<ObjectDiscovery::Resolved> inherited(const std::string& path);
     bool gone(const ObjectDiscovery::Resolved& seen, const ObjectRegistryView& registry);
     bool retire_unloaded();
+    void* whole_object(void* part);
     Hook* identify(void* stack);
     void run(Hook&, void* context, void* stack, void* result);
     void run_own_frame(Hook&, void* context, void* stack, void* result, Native original);
@@ -141,8 +146,9 @@ struct FunctionHooks::Impl : private ObjectReflection {
 class FunctionHooks::Impl::CallFrame final : public host::CallbackFrame {
 public:
     CallFrame(Impl& owner, const Hook& hook, void* context)
-        : owner_(owner), hook_(hook), context_(context), addresses_(hook.parameters.size()),
-          passed_(hook.parameters.size()), foreign_(hook.parameters.size()) {}
+        : owner_(owner), hook_(hook), context_(hook.of_interface ? owner.whole_object(context) : context),
+          addresses_(hook.parameters.size()), passed_(hook.parameters.size()),
+          foreign_(hook.parameters.size()) {}
 
     void bind(std::size_t index, void* address, void** passed = nullptr, bool foreign = false) {
         addresses_[index] = address;
@@ -400,8 +406,8 @@ void FunctionHooks::Impl::tick(std::chrono::steady_clock::time_point now) {
             generation_ = ~0ull;
     }
     const auto generation = host_.callback_generation();
-    if (generation == generation_ && (waiting_.empty() || now < next_retry_))
-        return;
+    if (generation == generation_)
+        return look_again(now);
     generation_ = generation;
     next_retry_ = now + std::chrono::seconds(1);
     std::set<std::string, std::less<>> targets;
@@ -413,36 +419,69 @@ void FunctionHooks::Impl::tick(std::chrono::steady_clock::time_point now) {
         hook->inherited.clear();
     }
     waiting_.clear();
-    for (const auto& target : targets) {
-        const auto path = engine_path(target);
-        auto* hook = rejected_.contains(path) ? nullptr : install(path);
-        if (const auto heir = inheritors_.find(path); hook && heir != inheritors_.end())
-            hook->inherited.emplace_back(target, heir->second.object);
-        else if (hook)
-            hook->targets.push_back(target);
-        else if (const auto refused = rejected_.find(path); refused != rejected_.end())
-            host_.tell_watchers(target, 2, "cannot watch " + target + ": " + refused->second);
-        else if (const auto waits = waiting_.find(path); waits != waiting_.end())
-            host_.tell_watchers(target, 1, "will watch " + target + " once it loads: " + waits->second);
-    }
+    arrived_.clear();
+    last_asked_.clear();
+    for (const auto& target : targets)
+        attach(target);
     for (auto& hook : hooks_)
         hook->wanted.store(!hook->targets.empty() || !hook->inherited.empty(), std::memory_order_release);
 }
 
-Hook* FunctionHooks::Impl::install(const std::string& path) {
+void FunctionHooks::Impl::attach(const std::string& target) {
+    const auto path = engine_path(target);
+    const auto hook = install(path);
+    if (hook) {
+        if (const auto heir = inheritors_.find(path); heir != inheritors_.end())
+            hook.value()->inherited.emplace_back(target, heir->second.object);
+        else
+            hook.value()->targets.push_back(target);
+        hook.value()->wanted.store(true, std::memory_order_release);
+    } else if (rejected_.contains(path)) {
+        host_.tell_watchers(target, 2, "cannot watch " + target + ": " + hook.error().message);
+    } else {
+        waiting_[path.substr(0, path.rfind(':'))].push_back(target);
+        discovery_.watch_target(path);
+        host_.tell_watchers(target, 1, "will watch " + target + " once it loads: " + hook.error().message);
+    }
+}
+
+void FunctionHooks::Impl::look_again(std::chrono::steady_clock::time_point now) {
+    const auto ask = [&](auto waits) {
+        if (waits == waiting_.end() || !discovery_.find(waits->first))
+            return;
+        const auto targets = std::move(waits->second);
+        waiting_.erase(waits);
+        for (const auto& target : targets)
+            attach(target);
+    };
+    for (const auto& klass : std::exchange(arrived_, {}))
+        ask(waiting_.find(klass));
+    if (now < next_retry_)
+        return;
+    auto next = waiting_.upper_bound(last_asked_);
+    for (int asked = 0; asked < 8 && next != waiting_.end(); ++asked) {
+        last_asked_ = next->first;
+        ask(next);
+        next = waiting_.upper_bound(last_asked_);
+    }
+    if (next == waiting_.end()) {
+        last_asked_.clear();
+        next_retry_ = now + std::chrono::seconds(1);
+    }
+}
+
+core::Result<Hook*> FunctionHooks::Impl::install(const std::string& path) {
     if (const auto known = by_path_.find(path); known != by_path_.end())
         return known->second;
+    if (const auto refused = rejected_.find(path); refused != rejected_.end())
+        return core::make_error(Code::PathNotFound, refused->second);
     auto resolved = discovery_.find(path);
     if (!resolved && resolved.error().code == Code::NotFound)
         resolved = inherited(path);
     if (!resolved) {
-        if (resolved.error().code == Code::PathNotFound) {
+        if (resolved.error().code == Code::PathNotFound)
             rejected_.emplace(path, resolved.error().message);
-            return nullptr;
-        }
-        waiting_.insert_or_assign(path, resolved.error().message);
-        discovery_.watch_target(path);
-        return nullptr;
+        return resolved.error();
     }
     try {
         if (!bindings_.on_game_thread())
@@ -467,33 +506,31 @@ Hook* FunctionHooks::Impl::install(const std::string& path) {
         hook->identity = identity;
         hook->path = path;
         hook->script = !(flags & native_function_flag);
+
+        if (hook->script && !required<std::int32_t>(function, layout.structure_script + layout.array_num))
+            fail(Code::CapabilityUnavailable,
+                 "it has no code of its own, so it never runs; name the Blueprint "
+                 "class that has its own version of this event");
+        hook->of_interface =
+            !hook->script && base_class(bindings_, required<void*>(function, layout.object_outer),
+                                        "/Script/CoreUObject.Interface");
         hook->parameter_bytes = required<std::uint16_t>(function, layout.function_parameter_bytes);
         hook->original = required<Native>(function, layout.function_native);
         if (!hook->original)
             fail(Code::CapabilityUnavailable, "the function has no thunk to call");
         if (hook->script && hook->original != layout_->script_function)
             fail(Code::CapabilityUnavailable, "a Blueprint function whose Func is not Unreal's script entry");
-        std::set<void*> seen;
-        for (auto* property = required<void*>(function, layout.fields.first_property); property;
-             property = required<void*>(property, layout.fields.next_property)) {
-            if (!seen.insert(property).second)
-                fail(Code::ReadFailed, "function property chain cycle");
-            certify_field(out, property);
+        for (auto* property : parameters(out, function)) {
             const auto& info = metadata(out, property);
-            if (!(info.flags & parameter_flag))
-                continue;
-            if (static_cast<std::uint64_t>(info.offset) +
-                    static_cast<std::uint64_t>(info.element_size) * static_cast<std::uint64_t>(info.array_dim) >
-                hook->parameter_bytes)
-                fail(Code::TypeMismatch, "parameter " + info.name + " exceeds the parameter frame");
             Parameter parameter;
             parameter.property = property;
             parameter.info = info;
             parameter.out = (info.flags & out_flag) != 0;
             parameter.returned = (info.flags & return_flag) != 0;
-            parameter.input = !parameter.out || (info.flags & const_flag) != 0;
+
+            parameter.input = !parameter.returned && (!parameter.out || (info.flags & const_flag) != 0);
             if (info.array_dim == 1)
-                if (auto scalar = scalar_field_type(bindings_, property, info.type))
+                if (auto scalar = ValueReader(bindings_, values_, bridge_, libraries_).scalar_type(property))
                     parameter.scalar = std::move(scalar.value());
             hook->fields.push_back(property);
             hook->parameters.push_back(std::move(parameter));
@@ -513,10 +550,11 @@ Hook* FunctionHooks::Impl::install(const std::string& path) {
         return record;
     } catch (const core::Error& error) {
         rejected_.emplace(path, error.message);
+        return error;
     } catch (const std::exception& error) {
         rejected_.emplace(path, error.what());
+        return core::make_error(Code::Internal, error.what());
     }
-    return nullptr;
 }
 
 core::Result<ObjectDiscovery::Resolved> FunctionHooks::Impl::inherited(const std::string& path) {
@@ -538,8 +576,8 @@ core::Result<ObjectDiscovery::Resolved> FunctionHooks::Impl::inherited(const std
             return core::make_error(Code::PathNotFound, path.substr(0, member) + " is not a class");
         auto* function = function_named(out, klass->object, std::string_view(path).substr(member + 1));
         if (!function)
-            return core::make_error(missing,
-                                    path.substr(0, member) + " has no function " + path.substr(member + 1));
+            return core::make_error(
+                missing, no_function(out, klass->object, path.substr(0, member), path.substr(member + 1)));
         auto resolved = discovery_.certify(function, *registry);
         if (resolved)
             inheritors_.insert_or_assign(path, klass.value());
@@ -547,6 +585,19 @@ core::Result<ObjectDiscovery::Resolved> FunctionHooks::Impl::inherited(const std
     } catch (const core::Error& error) {
         return error;
     }
+}
+
+void* FunctionHooks::Impl::whole_object(void* part) {
+    const platform::ReadScope pass(platform::ReadScope::Kind::Pass);
+    const auto registry = bindings_.registry();
+    for (auto* at = static_cast<void**>(part); registry && at; --at) {
+        const auto record = bindings_.object(at);
+        if (!record)
+            break;
+        if (const auto slot = bindings_.slot(*registry, record->index); slot && slot->object == at)
+            return at;
+    }
+    return nullptr;
 }
 
 bool FunctionHooks::Impl::retire_unloaded() {
@@ -563,21 +614,19 @@ bool FunctionHooks::Impl::retire_unloaded() {
         it = inheritors_.erase(it);
         retired = true;
     }
-    for (auto it = hooks_.begin(); it != hooks_.end();) {
-        auto& hook = **it;
-        if (!gone(hook.identity, *registry)) {
-            ++it;
-            continue;
+    std::set<const Hook*> dead;
+    for (const auto& hook : hooks_)
+        if (gone(hook->identity, *registry)) {
+            log("INFO", "API hook target unloaded, it is hooked again when it loads: " + hook->path);
+            dead.insert(hook.get());
         }
-        log("INFO", "API hook target unloaded, it is hooked again when it loads: " + hook.path);
-        std::erase_if(by_path_, [&](const auto& entry) { return entry.second == &hook; });
-        std::unique_lock lock(mutex_);
-        if (const auto found = by_function_.find(hook.function); found != by_function_.end() && found->second == &hook)
-            by_function_.erase(found);
-        it = hooks_.erase(it);
-        retired = true;
-    }
-    return retired;
+    if (dead.empty())
+        return retired;
+    std::erase_if(by_path_, [&](const auto& entry) { return dead.contains(entry.second); });
+    std::unique_lock lock(mutex_);
+    std::erase_if(by_function_, [&](const auto& entry) { return dead.contains(entry.second); });
+    std::erase_if(hooks_, [&](const auto& hook) { return dead.contains(hook.get()); });
+    return true;
 }
 
 bool FunctionHooks::Impl::gone(const ObjectDiscovery::Resolved& seen, const ObjectRegistryView& registry) {
@@ -868,8 +917,10 @@ bool FunctionHooks::enable() {
 void FunctionHooks::tick(std::chrono::steady_clock::time_point now) {
     impl_->tick(now);
 }
-void FunctionHooks::object_loaded() noexcept {
-    impl_->next_retry_ = {};
+void FunctionHooks::object_loaded(std::string path) {
+    path.resize(std::min(path.size(), path.rfind(':')));
+    if (impl_->waiting_.contains(path))
+        impl_->arrived_.push_back(std::move(path));
 }
 
 }

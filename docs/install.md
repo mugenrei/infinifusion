@@ -25,7 +25,7 @@ Infinifusion runs.
 You need a console that runs Atmosphere and the game at version 1.0.3 (title ID `010069C01AB82000`).
 
 > [!WARNING]
-> On the console I have started this version with JSON and Lua test mods and loaded a save. A battle, a
+> On the console I have run JSON and Lua test mods and the [example quest](cases/first-request.md). A battle, a
 > fusion and a long session are not checked yet.
 
 1. Close the game.
@@ -34,7 +34,7 @@ You need a console that runs Atmosphere and the game at version 1.0.3 (title ID 
    `subsdk9` or `main.npdm` there, stop: the two cannot be installed together.
 4. Copy the zip's `atmosphere` and `infinifusion` folders to the root of the SD card and let them merge.
 
-Mods go in `sd:/infinifusion/mods/`. The log is in `sd:/infinifusion/logs/`.
+Mods go in `sd:/infinifusion/mods/`. The log is `sd:/infinifusion/infinifusion.log`.
 
 ## Add a mod
 

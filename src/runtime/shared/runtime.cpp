@@ -6,6 +6,7 @@
 #endif
 #include "formats/id_spaces.hpp"
 #include "infinifusion/sdk.hpp"
+#include "platform/filesystem.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -18,10 +19,7 @@ namespace {
 constexpr uint32_t log_info = 1;
 constexpr uint32_t log_error = 2;
 
-std::string path_text(const std::filesystem::path& p) {
-    const auto s = p.generic_u8string();
-    return {reinterpret_cast<const char*>(s.data()), s.size()};
-}
+using platform::path_text;
 
 std::vector<std::string> configured_or_all(const std::vector<std::string>& configured,
                                            const std::filesystem::path& directory,
@@ -105,10 +103,10 @@ void SharedRuntime::log(uint32_t level, std::string_view message) {
     host.log("runtime", level, message);
 }
 
-void SharedRuntime::load_ids() {
-    const auto& file = mod_settings_.ids_file;
-    if (file.empty())
+void SharedRuntime::load_ids(const std::filesystem::path& file) {
+    if (file.empty() || !ids_file_.empty())
         return;
+    ids_file_ = file;
     auto written = file;
     written += ".new";
     std::error_code error;
@@ -148,7 +146,7 @@ void SharedRuntime::save_ids() {
         unsaved_ids_ = std::move(changed);
         next_ids_save_ = {};
     }
-    const auto& file = mod_settings_.ids_file;
+    const auto& file = ids_file_;
     if (!unsaved_ids_ || file.empty() || std::chrono::steady_clock::now() < next_ids_save_)
         return;
     auto written = file;
@@ -176,19 +174,52 @@ void SharedRuntime::save_ids() {
     }
 }
 
+void SharedRuntime::hide_absent_quests() {
+    const auto numbers = host.absent_ids("mission_id");
+    if (numbers.empty())
+        return;
+    std::vector<sdk::Definition> definitions;
+    std::string names;
+    for (const auto number : numbers) {
+        definitions.push_back(
+            {"smtvv.tbcr", sdk::object({{"asset", "mission"},
+                                        {"table", "missions"},
+                                        {"entry", number},
+                                        {"set", sdk::object({{"major_type", 2},
+                                                             {"conditions.1.type", "E_MISSION_COND_COUNT"},
+                                                             {"conditions.1.count", 1}})}})});
+        names += (names.empty() ? "" : ", ") + std::to_string(number);
+    }
+    const auto api = host.api();
+    const IF_OwnerInfo info{sizeof(info), INT32_MIN, sdk::text("infinifusion.quests"),
+                            sdk::text("Quests of mods that are gone"), sdk::text("infinifusion")};
+    IF_Owner owner{};
+    IF_Request request{};
+    if (api.register_owner(&info, &owner) != IF_OK ||
+        sdk::define(&api, owner, "quests", definitions, &request) != IF_OK)
+        log(log_error, "quests of mods that are not here could not be hidden from the quest log: " + names);
+    else
+        log(log_info, "hidden from the quest log, as their mods are not here: " + names);
+    if (request)
+        api.release(owner, request);
+}
+
 bool SharedRuntime::start_mods(const ModSettings& settings) {
     if (mods_start_attempted_)
         return mods_started_;
     mods_start_attempted_ = true;
     mod_settings_ = settings;
-    if (!settings.enabled)
-        return mods_started_ = true;
-    load_ids();
-    mods_ = std::make_unique<host::Mods>(host.api(), settings.directory,
-                                         [this](std::string_view source, uint32_t level, std::string_view message) {
-                                             host.log(source, level, message);
-                                         });
-    mods_started_ = mods_->start();
+    mods_started_ = true;
+    load_ids(settings.ids_file);
+    if (settings.enabled) {
+        mods_ = std::make_unique<host::Mods>(
+            host.api(), settings.directory,
+            [this](std::string_view source, uint32_t level, std::string_view message) {
+                host.log(source, level, message);
+            });
+        mods_started_ = mods_->start();
+    }
+    hide_absent_quests();
     save_ids();
     next_mod_scan_ = std::chrono::steady_clock::now() + settings.poll_interval;
     return mods_started_;
@@ -224,13 +255,13 @@ platform::ModuleLoadStatus SharedRuntime::load_native(platform::NativeModuleLoad
     if (readiness.state == platform::ModuleReadinessState::Waiting)
         return platform::ModuleLoadStatus::NotReady;
     if (readiness.state == platform::ModuleReadinessState::Rejected) {
-        log(log_error, "Native module " + file.filename().string() + ": " + std::string(readiness.message));
+        log(log_error, "Native module " + path_text(file.filename()) + ": " + std::string(readiness.message));
         return platform::ModuleLoadStatus::Rejected;
     }
     const auto loaded = loader.load(file);
     if (loaded.status == platform::ModuleLoadStatus::NotReady)
         return loaded.status;
-    const auto label = file.filename().string();
+    const auto label = path_text(file.filename());
     if (loaded.status != platform::ModuleLoadStatus::Loaded || !loaded.entry) {
         log(log_error, "Native module " + label + ": " + loaded.message);
         return loaded.status;
@@ -240,6 +271,7 @@ platform::ModuleLoadStatus SharedRuntime::load_native(platform::NativeModuleLoad
 }
 bool SharedRuntime::start_executable_clients(platform::NativeModuleLoader& loader,
                                              const ClientSettings& settings, const ClientPaths& paths) {
+    load_ids(paths.ids_file);
     if (!native_names_resolved_) {
         native_names_ =
             configured_or_all(settings.native_plugins, paths.plugins_directory, loader.module_extension());
@@ -317,13 +349,13 @@ void SharedRuntime::poll_clients(bool manual_reload, std::chrono::steady_clock::
                                (detail.empty() ? "" : ": " + detail));
         }
     }
-    if (!mods_)
-        return;
+    if (mods_) {
 
-    const bool scan = mod_settings_.hot_reload && now >= next_mod_scan_;
-    if (scan)
-        next_mod_scan_ = now + mod_settings_.poll_interval;
-    mods_->poll(manual_reload, scan);
+        const bool scan = mod_settings_.hot_reload && now >= next_mod_scan_;
+        if (scan)
+            next_mod_scan_ = now + mod_settings_.poll_interval;
+        mods_->poll(manual_reload, scan);
+    }
     save_ids();
 }
 

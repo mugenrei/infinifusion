@@ -66,6 +66,9 @@ public:
     explicit ObjectDiscovery(ObjectBindings& bindings) : bindings_(bindings) {}
     void set_lookup(Lookup lookup) { lookup_ = std::move(lookup); }
 
+    void set_loader(Lookup loader) { loader_ = std::move(loader); }
+    core::Result<void*> load(std::string_view path);
+
     bool watch_target(std::string_view target);
 
     std::string requested_path(void* object);
@@ -99,7 +102,7 @@ private:
     bool has_target_leaf(const std::optional<ObjectRecord>& record);
 
     ObjectBindings& bindings_;
-    Lookup lookup_;
+    Lookup lookup_, loader_;
     std::unordered_set<std::string, PathHash, PathEqual> targets_, leaf_names_;
     std::unordered_set<std::string, PathHash, PathEqual>
         unasked_;

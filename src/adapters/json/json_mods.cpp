@@ -16,16 +16,13 @@ std::string lower(std::string s) {
             c += 32;
     return s;
 }
-std::string path_text(const std::filesystem::path& p) {
-    const auto s = p.generic_u8string();
-    return {reinterpret_cast<const char*>(s.data()), s.size()};
-}
+using platform::path_text;
 bool within(const std::filesystem::path& file, const std::filesystem::path& root) {
     const auto relative = platform::canonical_path(file).lexically_relative(platform::canonical_path(root));
     return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
 }
 
-j::Value read_file(const std::filesystem::path& p, std::string& fingerprint) {
+std::string read_text(const std::filesystem::path& p, std::string& fingerprint) {
     const auto size = std::filesystem::file_size(p);
     if (size > std::numeric_limits<std::size_t>::max() ||
         size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()))
@@ -40,7 +37,10 @@ j::Value read_file(const std::filesystem::path& p, std::string& fingerprint) {
     const auto name = path_text(p.filename());
     fingerprint.append(std::to_string(name.size())).append(":").append(name);
     fingerprint.append(std::to_string(text.size())).append(":").append(text);
-    auto parsed = j::parse(text);
+    return text;
+}
+j::Value read_file(const std::filesystem::path& p, std::string& fingerprint) {
+    auto parsed = j::parse(read_text(p, fingerprint));
     if (!parsed.value)
         throw std::runtime_error(parsed.error ? parsed.error->message + " at line " +
                                                     std::to_string(parsed.error->line)
@@ -111,7 +111,6 @@ Mod read(const std::filesystem::path& folder, bool read_disabled) {
     std::string file = "mod.json";
     try {
         std::error_code error;
-        mod.lua = std::filesystem::is_regular_file(folder / "main.lua", error);
         if (!std::filesystem::is_regular_file(folder / "mod.json", error))
             throw std::runtime_error("missing; a mod folder needs one naming the mod: {\"id\": \"author.mod\"}");
         if (!within(folder / "mod.json", folder))
@@ -119,6 +118,12 @@ Mod read(const std::filesystem::path& folder, bool read_disabled) {
         identity(read_file(folder / "mod.json", mod.fingerprint), mod);
         if (!mod.enabled && !read_disabled)
             return mod;
+        if (std::filesystem::is_regular_file(folder / "main.lua", error)) {
+            file = "main.lua";
+            if (!within(folder / file, folder))
+                throw std::runtime_error("leads outside the mod folder");
+            mod.script = read_text(folder / file, mod.fingerprint);
+        }
 
         std::vector<std::filesystem::path> files;
         for (const auto& entry : std::filesystem::directory_iterator(folder)) {

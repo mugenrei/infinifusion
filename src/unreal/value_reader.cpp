@@ -37,21 +37,16 @@ std::size_t aligned(std::size_t size, std::size_t alignment) {
     return (size + alignment - 1) / alignment * alignment;
 }
 
-template <class T> std::string number(T value) {
-
-    if (!std::isfinite(value))
-        return std::isnan(value) ? "\"nan\"" : value > 0 ? "\"inf\"" : "\"-inf\"";
-    char buffer[32];
-    const auto end = std::to_chars(buffer, buffer + sizeof(buffer), value).ptr;
-    std::string text(buffer, end);
-    if (text.find_first_of(".e") == std::string::npos)
-        text += ".0";
-    return text;
-}
-
 std::string_view entry_name(std::string_view name) {
     const auto prefix = name.rfind("::");
     return prefix == std::string_view::npos ? name : name.substr(prefix + 2);
+}
+
+std::string_view shown_entry(const core::FieldType& type, std::string_view name) {
+    for (const auto& entry : type.enum_entries)
+        if (entry.name == name && !entry.authored.empty())
+            return entry.authored;
+    return entry_name(name);
 }
 
 std::string text_or_null(std::string_view text) {
@@ -70,7 +65,7 @@ std::string bound_functions(std::string_view text) {
     }
     return out + "]";
 }
-std::string scalar_text(const core::Value& value) {
+std::string scalar_text(const core::Value& value, const core::FieldType& type) {
     switch (value.kind()) {
     case core::ValueKind::Boolean:
         return value.as_bool() ? "true" : "false";
@@ -79,7 +74,7 @@ std::string scalar_text(const core::Value& value) {
     case core::ValueKind::UnsignedInteger:
         return std::to_string(value.as_unsigned());
     case core::ValueKind::EnumSymbol:
-        return json::quote(entry_name(value.as_enum().symbol));
+        return json::quote(shown_entry(type, value.as_enum().symbol));
     default:
         fail(Code::Internal, "not a number, boolean or enum value");
     }
@@ -155,11 +150,11 @@ core::Result<core::Value> surface_scalar(std::span<const std::uint8_t> bytes, co
         return value;
     if (value->kind() == core::ValueKind::EnumSymbol)
         return core::Value::enum_symbol(value->as_enum().enum_type,
-                                        std::string(entry_name(value->as_enum().symbol)));
+                                        std::string(shown_entry(type, value->as_enum().symbol)));
     if (value->kind() != core::ValueKind::Float)
         return value;
     const auto wide = value->as_float();
-    const auto text = type.size == 4 ? number(static_cast<float>(wide)) : number(wide);
+    const auto text = type.size == 4 ? json::real(static_cast<float>(wide)) : json::real(wide);
     if (text.starts_with('"'))
         return core::Value::string(text.substr(1, text.size() - 2));
     double decimal{};
@@ -219,10 +214,52 @@ const std::vector<ValueReader::Member>& ValueReader::members(void* type) {
     return members_.emplace(type, std::move(found)).first->second;
 }
 
-const core::FieldType* ValueReader::scalar(void* field, const PropertyMetadata& info) {
+core::Result<core::FieldType> ValueReader::scalar_type(void* field) {
+    const auto type = metadata(field).type;
+    auto result = scalar_field_type(bindings_, field, type);
+    const auto& layout = bindings_.reflection_layout();
+    if (result && result->kind == core::ScalarKind::Enum)
+        add_authored_names(
+            result.value(),
+            inner(bindings_, field, type == "EnumProperty" ? layout.property_second : layout.property_inner));
+    return result;
+}
+
+void ValueReader::add_authored_names(core::FieldType& type, void* enumeration) {
+    const auto& layout = bindings_.reflection_layout();
+    void* map{};
+    if (auto* klass = bindings_.read<void*>(enumeration, layout.object_class).value_or(nullptr))
+        visit_property_names(klass, layout.fields, [&](void* field, const Name& name) {
+            if (bindings_.name(name) == "DisplayNameMap")
+                map = field;
+            return !map;
+        });
+    if (!map)
+        return;
+
+    const auto names =
+        json::parse(ValueReader(bindings_, operations_, bridge_, libraries_)
+                        .property(map, at(enumeration, static_cast<std::size_t>(metadata(map).offset))));
+    const auto* pairs = names.value ? names.value->array() : nullptr;
+    if (!pairs)
+        fail(Code::ReadFailed,
+             object_name(bindings_, enumeration) + ": the names of its values are unreadable");
+    const auto part = [](const json::Value& pair, std::size_t index) -> const std::string& {
+        return *pair.array()->at(index).string();
+    };
+    std::unordered_map<std::string, int> uses;
+    for (const auto& pair : *pairs)
+        ++uses[part(pair, 1)];
+    for (const auto& pair : *pairs)
+        for (auto& entry : type.enum_entries)
+            if (entry_name(entry.name) == part(pair, 0) && uses[part(pair, 1)] == 1)
+                entry.authored = part(pair, 1);
+}
+
+const core::FieldType* ValueReader::scalar(void* field) {
     auto known = scalars_.find(field);
     if (known == scalars_.end()) {
-        auto type = scalar_field_type(bindings_, field, info.type);
+        auto type = scalar_type(field);
         if (!type && type.error().code != Code::TypeMismatch)
             throw type.error();
         known = scalars_.emplace(field, type ? std::optional(std::move(type.value())) : std::nullopt).first;
@@ -309,17 +346,18 @@ std::string ValueReader::element(void* field, const void* address, std::uint32_t
     if (depth > page_.depth)
         return unreadable(info, address, "deeper than asked for");
     try {
-        if (const auto* type = scalar(field, info)) {
+        if (const auto* type = scalar(field)) {
             const auto stored = scalar_bytes(field, *type, address);
             if (!stored)
                 return unreadable(info, address, "unreadable");
             const auto& bytes = *stored;
             if (type->kind == core::ScalarKind::Float)
-                return type->size == 8
-                           ? number(std::bit_cast<double>(bytes))
-                           : number(std::bit_cast<float>(std::array{bytes[0], bytes[1], bytes[2], bytes[3]}));
+                return type->size == 8 ? json::real(std::bit_cast<double>(bytes))
+                                       : json::real(std::bit_cast<float>(
+                                             std::array{bytes[0], bytes[1], bytes[2], bytes[3]}));
             const auto value = core::decode_value(std::span(bytes).first(type->size), *type);
-            return value ? scalar_text(value.value()) : unreadable(info, address, value.error().message);
+            return value ? scalar_text(value.value(), *type)
+                         : unreadable(info, address, value.error().message);
         }
         const auto& type = info.type;
         const auto& layout = bindings_.reflection_layout();
@@ -451,7 +489,7 @@ core::Value ValueReader::value(void* field, const void* address, bool single_ele
     const auto info = metadata(field);
     single_element |= info.array_dim == 1;
     if (single_element) {
-        if (const auto* type = scalar(field, info)) {
+        if (const auto* type = scalar(field)) {
             const auto stored = scalar_bytes(field, *type, address);
             if (!stored)
                 fail(Code::ReadFailed, info.name + " is unreadable");

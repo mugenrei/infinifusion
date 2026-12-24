@@ -6,6 +6,8 @@ Rows 1-22 are shared tones (many demons use them), 32-111 are mostly one demon e
 
 Rows with no message asset are `(none)`. 4, 17-18, 20-21, 23-31, 96 are free to give to a new demon, and 0 means no talk. 22 is the tutorial tone, so I leave it out. For a number nobody else has taken, use `$id` ([New entries](../concepts/new-entries.md)).
 
+The talk type also decides at which moon the demon [likes to talk](../game/rules/negotiation.md#its-mood-and-the-moon): new moon for 3, 5, 6, 7, 10, 11, 15, 18 and 19, full moon for the others.
+
 | Talk type | Message asset | Demons |
 | --- | --- | --- |
 | 0 | (none) | 845 |

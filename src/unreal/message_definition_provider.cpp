@@ -1,5 +1,6 @@
 #include "unreal/message_definition_provider.hpp"
 
+#include "formats/message_number.hpp"
 #include "platform/services.hpp"
 #include "unreal/asset_publication.hpp"
 #include "unreal/managed_value_bridge.hpp"
@@ -52,6 +53,7 @@ struct MessageDefinitions::Impl {
         void *header{}, *structure{};
         StringHeader array;
         std::int32_t stride{}, label{};
+        std::int32_t number{-1};
         bool operator==(const Source&) const = default;
 
         std::uint8_t* entry(std::int32_t index) const {
@@ -62,7 +64,7 @@ struct MessageDefinitions::Impl {
         const auto identity = identify(bindings, object, AssetState::Loading);
         if (!identity)
             throw std::runtime_error("the messages cannot be changed: " + identity.error().message);
-        Source result{identity.value(), {}, {}, {}, {}, {}};
+        Source result{identity.value(), {}, {}, {}, {}, {}, -1};
         const auto inner_offset = bindings.reflection_layout().property_inner;
         std::string reason;
         auto* const list = match_property(bindings, result.asset.klass, "Messages", reason);
@@ -82,6 +84,11 @@ struct MessageDefinitions::Impl {
             label.offset > result.stride - static_cast<std::int32_t>(sizeof(Name)))
             throw std::runtime_error("the entries of the asset have no MessageLabel");
         result.label = label.offset;
+        auto* const id = match_property(bindings, result.structure, "MessageID", reason);
+        if (const auto number = id ? bindings.property(id) : PropertyMetadata{};
+            number.type == "IntProperty" && number.offset >= 0 &&
+            number.offset <= result.stride - static_cast<std::int32_t>(sizeof(std::int32_t)))
+            result.number = number.offset;
         result.header = static_cast<std::uint8_t*>(object) + info.offset;
         const auto array = platform::safe_read<StringHeader>(result.header);
         if (!array || array->num < 0 || array->max < array->num || (array->num && !array->data) ||
@@ -154,6 +161,7 @@ struct MessageDefinitions::Impl {
                 std::string label;
                 std::int32_t place{-1};
                 Scratch value;
+                std::optional<std::int32_t> number;
             };
             std::vector<Prepared> prepared;
             std::unordered_set<Name, NameHash> taken;
@@ -178,7 +186,7 @@ struct MessageDefinitions::Impl {
                     refuse_label("another definition names the same label, spelled differently");
                     continue;
                 }
-                Prepared entry{definition.row, place(label), {}};
+                Prepared entry{definition.row, place(label), {}, {}};
                 const auto* const existing = remember(entry.place);
                 const auto* from = existing;
                 if (definition.operation.starts_with("clone:")) {
@@ -209,6 +217,18 @@ struct MessageDefinitions::Impl {
                                           entry.value.data(), object);
                         if (platform::safe_read<Name>(own) != label)
                             throw std::runtime_error("MessageLabel names another label");
+                        if (entry.place < 0 && source.number >= 0 &&
+                            std::none_of(
+                                definition.fields.begin(), definition.fields.end(),
+                                [](const auto& field) {
+                                    return core::TablePatchProvider::field_key(field.first) ==
+                                           core::TablePatchProvider::field_key("MessageID");
+                                })) {
+                            entry.number = formats::message_number(definition.row);
+                            if (!write(static_cast<std::uint8_t*>(entry.value.data()) + source.number,
+                                       *entry.number))
+                                throw std::runtime_error("its MessageID cannot be written");
+                        }
                         outcome.imported_fields += fields;
                     }
                     prepared.push_back(std::move(entry));
@@ -217,6 +237,30 @@ struct MessageDefinitions::Impl {
                         throw;
                     refuse_label(error.what());
                 }
+            }
+
+            if (std::any_of(prepared.begin(), prepared.end(),
+                            [](const auto& entry) { return entry.number; })) {
+                std::unordered_map<std::int32_t, std::string> used;
+                const auto use = [&](const void* entry, std::string label) {
+                    if (const auto number = platform::safe_read_at<std::int32_t>(entry, source.number))
+                        used.try_emplace(*number, std::move(label));
+                };
+                for (const auto& [label, index] : places)
+                    use(source.entry(index), bindings.name(label));
+                for (const auto& entry : prepared)
+                    if (entry.value.data())
+                        use(entry.value.data(), entry.label);
+                std::erase_if(prepared, [&](const Prepared& entry) {
+                    if (!entry.number || used.at(*entry.number) == entry.label)
+                        return false;
+                    refused.push_back({entry.label,
+                                       {},
+                                       "label " + entry.label + " refused: the number made for it, " +
+                                           std::to_string(*entry.number) + ", belongs to " +
+                                           used.at(*entry.number) + "; give it one with MessageID in set"});
+                    return true;
+                });
             }
 
             const auto unchanged = [&] {

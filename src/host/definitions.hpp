@@ -12,7 +12,11 @@
 
 namespace infinifusion::host::definitions {
 
-std::span<const std::string_view> services() noexcept;
+struct Service {
+    std::string_view name;
+    std::string_view provider = name, second = provider;
+};
+std::span<const Service> services() noexcept;
 
 struct Input {
     std::string_view service;
@@ -29,8 +33,11 @@ struct Failure {
 class Set {
 public:
 
-    std::optional<Failure> parse(std::string mod, std::span<const Input>);
+    std::optional<Failure> parse(std::string mod, std::span<const Input>,
+                                 std::span<const formats::ids::Declaration> elsewhere = {});
+
     const std::vector<formats::ids::Declaration>& declarations() const noexcept { return declarations_; }
+    std::size_t created() const noexcept { return created_; }
     const std::vector<formats::ids::Claim>& claims() const noexcept { return claims_; }
 
     std::size_t declaration_definition(std::size_t declaration) const { return declared_in_.at(declaration); }
@@ -54,7 +61,9 @@ public:
         std::string part;
 
         core::ResourceLocator locator;
-        std::optional<Symbol> row_label;
+        std::optional<Symbol>
+            row_label;
+        std::optional<Symbol> value_label;
         std::string property;
         core::Value value;
         core::DriftPolicy drift = core::DriftPolicy::PreserveExternalChange;
@@ -71,6 +80,7 @@ private:
     std::string mod_;
     std::vector<Change> changes_;
     std::vector<formats::ids::Declaration> declarations_;
+    std::size_t created_{};
     std::vector<std::size_t> declared_in_;
     std::vector<formats::ids::Claim> claims_;
     friend struct Parser;

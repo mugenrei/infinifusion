@@ -9,8 +9,8 @@ Infinifusion lets you use and make mods for Shin Megami Tensei V: Vengeance, on 
 folder with small text files. JSON changes the game's data: tables, text, stats, Blueprints. Lua adds rules that react to the game
 while you play. Two mods can change the same table and both work.
 
-**[The documentation](http://mugenrei.com/infinifusion/)** has everything: how to install it, a first mod, guides,
-lists of IDs and the full reference.
+**[The documentation](https://mugenrei.com/infinifusion/)** has everything: how to install it, a first mod, guides,
+lists of IDs, [what the game's 2,433 functions do](https://mugenrei.com/infinifusion/#/game/), and the full reference.
 
 This is a whole file of a mod. It renames Pixie:
 
@@ -32,14 +32,14 @@ It works with the Steam version, build 17140961, and with version 1.0.3 on the S
 - **Switch:** see [INSTALL-SWITCH.md](INSTALL-SWITCH.md).
 
 Mods made for 1.0, 1.1 or 1.2 don't load any more. Get the new version of the mod, or
-[move it over](http://mugenrei.com/infinifusion/#/from-1x).
+[move it over](https://mugenrei.com/infinifusion/#/from-1x).
 
 ## You want to make one
 
-Start with [your first mod](http://mugenrei.com/infinifusion/#/getting-started). You need a text editor and nothing else.
+Start with [your first mod](https://mugenrei.com/infinifusion/#/getting-started). You need a text editor and nothing else.
 
 If something doesn't work, `infinifusion.log` next to `winmm.dll` says why, and
-[this page](http://mugenrei.com/infinifusion/#/troubleshooting) explains the usual lines. If you open an issue, add that log.
+[this page](https://mugenrei.com/infinifusion/#/troubleshooting) explains the usual lines. If you open an issue, add that log.
 
 ## Build it yourself
 

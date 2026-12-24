@@ -37,11 +37,11 @@ Project\Content\Paks\~mods\Infinifusion\
 To use a different folder, change `ModsDirectory` in the `[Mods]` section of
 `infinifusion.ini`. Some mods also come with `.pak` files; install those as the
 mod's own instructions say. How to write mods is described at
-<http://mugenrei.com/infinifusion/>, and in `docs/REFERENCE.md`, which comes with
+<https://mugenrei.com/infinifusion/>, and in `docs/REFERENCE.md`, which comes with
 this package.
 
 A mod's `main.lua` is a script that reacts to the game while you play. It loads
-with its mod; changes to it need a restart, and F6 does not reload it. To turn a
+with its mod, and runs again from the top when you save it. To turn a
 mod off without removing it, set `"enabled": false` in its `mod.json`.
 
 ## Native plugins
@@ -76,8 +76,8 @@ the file.
 ; mod.json, its .json files and, for a scripted mod, main.lua.
 ModsDirectory=../../Content/Paks/~mods/Infinifusion
 
-; Apply changes to mod files while the game is running (main.lua changes need
-; a restart).
+; Apply changes to mod files while the game is running. A changed main.lua runs
+; again from the top.
 HotReload=true
 
 ; Press this key to apply mod changes right away. Works while the game window is

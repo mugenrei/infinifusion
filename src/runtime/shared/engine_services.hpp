@@ -3,6 +3,7 @@
 #include "game/facts.hpp"
 #include "game/libraries.hpp"
 #include "game/stat_items.hpp"
+#include "game/unit.hpp"
 #include "game/unit_cap.hpp"
 #include "host/api_host.hpp"
 #include "unreal/function_dispatch.hpp"
@@ -10,6 +11,8 @@
 #include "unreal/engine_libraries.hpp"
 #include "unreal/function_hooks.hpp"
 #include "unreal/game_services.hpp"
+#include "unreal/library_names.hpp"
+#include "unreal/materials.hpp"
 #include "unreal/message_definition_provider.hpp"
 #include "unreal/object_inspection.hpp"
 #include "unreal/object_property_provider.hpp"
@@ -42,7 +45,9 @@ public:
 
     void admit_clients();
     bool clients_admitted() const noexcept;
-    void tick(std::chrono::steady_clock::time_point deadline, std::chrono::steady_clock::time_point started);
+
+    void tick(std::chrono::steady_clock::time_point deadline, std::chrono::steady_clock::time_point started,
+              float seconds);
     void object_loaded(void*);
     void before_component_copy(void* actor, void* source);
     unreal::TbcrPublication before_postload(void*);
@@ -89,6 +94,7 @@ private:
     void mark_ready();
     std::string current_language();
     core::Result<void*> find_object(const std::string& path);
+    core::Result<core::TargetIdentity> identity(void* object);
     void refresh_package_folders();
     void register_localized_packages();
     void drain_loaded_objects();
@@ -97,6 +103,8 @@ private:
     unreal::ReflectionBindings& bindings_;
     unreal::ValueOperations& values_;
     unreal::EngineAllocator& allocator_;
+    unreal::ObjectSerialOperation& serial_;
+    std::set<void*> serial_faulted_;
     unreal::PublicationContext publication_;
     unreal::ObjectDiscovery discovery_;
     unreal::ObjectTargets targets_;

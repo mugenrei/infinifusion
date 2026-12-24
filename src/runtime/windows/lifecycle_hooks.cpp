@@ -20,13 +20,13 @@ void tick(void* engine, float delta_seconds, std::uint8_t idle) {
     static thread_local bool inside{};
     if (!inside) {
         inside = true;
-        with_api("a frame", [](ApiRuntime& api) {
+        with_api("a frame", [delta_seconds](ApiRuntime& api) {
             if (!api.admitted.load(std::memory_order_acquire))
                 return;
             if (!api.objects->on_game_thread())
                 throw std::runtime_error("the game runs it on another thread than before");
             const auto started = std::chrono::steady_clock::now();
-            api.engine().tick(started + api.callback_budget, started);
+            api.engine().tick(started + api.callback_budget, started, delta_seconds);
         });
         inside = false;
     }

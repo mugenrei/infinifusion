@@ -1,10 +1,12 @@
 #include "unreal/managed_value_bridge.hpp"
 
+#include "core/suggest.hpp"
 #include "platform/services.hpp"
 #include "unreal/engine_text.hpp"
 #include "unreal/property_import.hpp"
 #include "unreal/property_numeric.hpp"
 #include "unreal/property_path.hpp"
+#include "unreal/property_scalar.hpp"
 #include "unreal/property_chain.hpp"
 #include "unreal/object_discovery.hpp"
 #include "unreal/tbcr_source.hpp"
@@ -775,6 +777,8 @@ void ManagedValueBridge::import(void* property_field, std::string_view text, voi
         auto* structure =
             read_at<void*>(reinterpret_cast<void*>(token), layout.property_inner).value_or(nullptr);
         auto* selected = structure ? field(structure, name) : nullptr;
+        if (structure && !selected)
+            throw std::invalid_argument(no_field(bindings_, structure, name));
         if (!selected)
             return {};
         return {reinterpret_cast<std::uintptr_t>(selected), property(selected).name};
@@ -832,9 +836,15 @@ void ManagedValueBridge::import_one(void* property_field, std::string_view text,
             message += " [diagnostic truncated]";
         throw std::runtime_error(message);
     }
-    if (!cursor)
+    if (!cursor) {
+        const auto type = scalar_field_type(bindings_, property_field, info.type);
+        const auto name = text.starts_with('"') ? text.substr(1, text.size() - 2) : text;
+        if (type && !type->enum_entries.empty())
+            throw std::runtime_error(
+                core::no_enum_value(name, type_words(bindings_, property_field), type->enum_entries));
         throw std::runtime_error(std::string(text) + " is not a value of " + info.name + " (" +
                                  type_words(bindings_, property_field) + ")");
+    }
     const auto begin = reinterpret_cast<std::uintptr_t>(wide.c_str());
     const auto end = begin + wide.size() * sizeof(char16_t);
     const auto at = reinterpret_cast<std::uintptr_t>(cursor);
@@ -861,7 +871,7 @@ bool ManagedValueBridge::matches_expected(void* structure, const void* source,
     for (const auto& [name, text] : expected) {
         auto* selected = field(structure, name);
         if (!selected)
-            throw std::runtime_error("expect: field '" + name + "' was not found");
+            throw std::runtime_error("expect: " + no_field(bindings_, structure, name));
         const auto info = property(selected);
         if (info.offset < 0 || static_cast<std::size_t>(info.offset) >= size || info.array_dim <= 0 ||
             info.element_size <= 0 ||

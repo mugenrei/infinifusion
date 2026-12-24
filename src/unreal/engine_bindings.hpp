@@ -124,9 +124,11 @@ struct ReflectionLayout {
     FieldChainLayout fields;
     std::ptrdiff_t object_flags{}, object_class{}, object_outer{};
     std::ptrdiff_t structure_children{}, ufield_next{}, structure_size{}, structure_alignment{};
+    std::ptrdiff_t structure_script{};
     std::ptrdiff_t structure_flags{};
     std::ptrdiff_t field_class_name{}, property_inner{}, property_second{};
     std::ptrdiff_t bool_byte{}, bool_mask{}, class_default_object{};
+    std::ptrdiff_t class_interfaces{};
     std::ptrdiff_t bool_byte_mask{}, enum_names{};
     std::ptrdiff_t array_data{}, array_num{}, array_max{};
     std::ptrdiff_t function_flags{}, function_parameter_bytes{};

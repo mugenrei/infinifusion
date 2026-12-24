@@ -16,7 +16,11 @@ public:
         std::string owner_id, append_id;
         std::string row;
 
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> unique;
+        struct Unique {
+            std::uint32_t offset, length;
+            char scope;
+        };
+        std::vector<Unique> unique;
     };
     std::string_view id() const noexcept override { return "smtvv.tbcr"; }
     bool logical_definition() const noexcept override { return true; }

@@ -1,4 +1,5 @@
 #include "unreal/object_reflection.hpp"
+#include "core/suggest.hpp"
 #include "formats/json.hpp"
 #include "platform/services.hpp"
 #include "unreal/reflected_name.hpp"
@@ -225,21 +226,50 @@ void* ObjectReflection::function_named(Observation& out, void* klass, std::strin
     return function;
 }
 
+std::string ObjectReflection::no_function(Observation& out, void* klass, std::string_view shown,
+                                          std::string_view name) {
+    std::vector<std::string> names;
+    for (auto* function : functions(out, klass))
+        if (const auto& known = object_name_cached(out, function); !known.starts_with("ExecuteUbergraph"))
+            names.push_back(known);
+    return std::string(shown) + " has no function " + std::string(name) + core::known_names(name, names);
+}
+
 void* ObjectReflection::search_function(Observation& out, void* klass, std::string_view name) {
+    const auto& layout = bindings_.reflection_layout();
+    constexpr std::ptrdiff_t entry_size = 16, entry_blueprint = 12;
+    for (auto* current : hierarchy(out, klass)) {
+        if (auto* own = own_function(out, current, name))
+            return own;
+        const auto count = required<std::int32_t>(current, layout.class_interfaces + layout.array_num);
+        auto* entries =
+            count > 0 ? required<void*>(current, layout.class_interfaces + layout.array_data) : nullptr;
+        for (std::int32_t i = 0; i < count; ++i) {
+            auto* interface = required<void*>(entries, i * entry_size);
+            auto* found = interface ? search_function(out, interface, name) : nullptr;
+
+            constexpr std::uint32_t native = 0x400;
+            if (found && !(required<std::uint8_t>(entries, i * entry_size + entry_blueprint) &&
+                           (required<std::uint32_t>(found, layout.function_flags) & native)))
+                return found;
+        }
+    }
+    return nullptr;
+}
+
+void* ObjectReflection::own_function(Observation& out, void* klass, std::string_view name) {
     std::unordered_set<void*> seen;
     const auto next = bindings_.reflection_layout().ufield_next;
     const auto first = bindings_.reflection_layout().structure_children;
-    for (auto* current : hierarchy(out, klass)) {
-        for (auto* child = required<void*>(current, first); child; child = required<void*>(child, next)) {
-            if (!seen.insert(child).second)
-                fail(Code::LimitExceeded, "reflected UField function chain cycle/limit");
-            const auto record = bindings_.object(child);
-            if (!record)
-                fail(Code::ReadFailed, "reflected UField header unreadable");
-            if (reflected_name_equal(bindings_.name(record->name), name) &&
-                is_a(out, child, "/Script/CoreUObject.Function"))
-                return child;
-        }
+    for (auto* child = required<void*>(klass, first); child; child = required<void*>(child, next)) {
+        if (!seen.insert(child).second)
+            fail(Code::LimitExceeded, "reflected UField function chain cycle/limit");
+        const auto record = bindings_.object(child);
+        if (!record)
+            fail(Code::ReadFailed, "reflected UField header unreadable");
+        if (reflected_name_equal(bindings_.name(record->name), name) &&
+            is_a(out, child, "/Script/CoreUObject.Function"))
+            return child;
     }
     return nullptr;
 }
@@ -308,6 +338,28 @@ const std::vector<void*>& ObjectReflection::field_chain(Observation& out, void* 
         }
     }
     return out.property_lists.emplace(structure, std::move(result)).first->second;
+}
+
+std::vector<void*> ObjectReflection::parameters(Observation& out, void* function) {
+    const auto& layout = bindings_.reflection_layout();
+    const auto bytes = required<std::uint16_t>(function, layout.function_parameter_bytes);
+    std::vector<void*> result;
+    std::unordered_set<void*> seen;
+    for (auto* property = required<void*>(function, layout.fields.first_property); property;
+         property = required<void*>(property, layout.fields.next_property)) {
+        if (!seen.insert(property).second)
+            fail(Code::ReadFailed, "function property chain cycle");
+        certify_field(out, property);
+        const auto& info = metadata(out, property);
+        if (!(info.flags & parameter_flag))
+            continue;
+        if (static_cast<std::uint64_t>(info.offset) +
+                static_cast<std::uint64_t>(info.element_size) * static_cast<std::uint64_t>(info.array_dim) >
+            bytes)
+            fail(Code::TypeMismatch, "parameter " + info.name + " exceeds the parameter frame");
+        result.push_back(property);
+    }
+    return result;
 }
 
 void ObjectReflection::certify_field(Observation& out, void* field) {

@@ -253,7 +253,8 @@ struct Objects {
              "3c91686200f921de01d021283891a06300912200805221aee89701238052a2630091e00313aa2300805228000094");
     static constexpr std::uintptr_t default_postload_rva = 0x166a7a0;
     static constexpr std::ptrdiff_t postload_slot = 0x78;
-    static constexpr auto reflection = reflection_layout({0x50, 0x08, 0x28, 0x34, 0x38, 0x40, 0x4c});
+
+    static constexpr auto reflection = reflection_layout({0x50, 0x08, 0x28, 0x34, 0x38, 0x40, 0x4c}, 0x1f0);
 };
 
 struct Hooks {

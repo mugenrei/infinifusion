@@ -396,6 +396,7 @@ Result<RequestReceipt> Engine::disable_owner(OwnerToken token) {
         }
     }
     owner.sets.clear();
+    owner.revisions.clear();
     owner.enabled = false;
     impl_->live_ids.erase(owner.info.id);
     const auto receipt = impl_->add_request(std::move(status));

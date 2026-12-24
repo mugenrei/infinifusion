@@ -2,6 +2,7 @@
 
 #include "platform/worker.hpp"
 #include "runtime/build_profile.hpp"
+#include "runtime/log_file.hpp"
 #include "runtime/log_queue.hpp"
 
 #include <Windows.h>
@@ -60,12 +61,8 @@ void work(void* context) noexcept {
 
 void start_log(const std::filesystem::path& folder, bool debug) {
     g_debug = debug;
-    const auto current = folder / L"infinifusion.log", previous = folder / L"infinifusion.previous.log";
-    std::error_code ignored;
-    std::filesystem::remove(previous, ignored);
-    std::filesystem::rename(current, previous, ignored);
     auto log = std::make_unique<Log>();
-    log->file.open(current, std::ios::binary | std::ios::trunc);
+    log->file.open(next_log(folder), std::ios::binary | std::ios::trunc);
     if (!log->file)
         return;
     if (platform::start_worker(work, log.get()))

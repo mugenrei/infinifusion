@@ -64,8 +64,19 @@ void* make_relay(const std::uint8_t* entry, const void* wrapper) noexcept {
     return nullptr;
 }
 
+constexpr DWORD ending_ms = 100;
 bool ended(HANDLE thread) noexcept {
-    return WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
+    return WaitForSingleObject(thread, ending_ms) == WAIT_OBJECT_0;
+}
+
+HANDLE open_thread(DWORD id) noexcept {
+    for (DWORD waited = 0;; ++waited) {
+        const auto handle = OpenThread(
+            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | SYNCHRONIZE, FALSE, id);
+        if (handle || GetLastError() != ERROR_ACCESS_DENIED || waited == ending_ms)
+            return handle;
+        Sleep(1);
+    }
 }
 }
 
@@ -118,10 +129,7 @@ EntryHooks::EntryHooks(std::uint8_t* image) : image_(image) {
     for (auto more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
         if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId())
             continue;
-        const auto handle =
-            OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | SYNCHRONIZE,
-                       FALSE, entry.th32ThreadID);
-        if (handle)
+        if (const auto handle = open_thread(entry.th32ThreadID))
             threads_.push_back({handle, entry.th32ThreadID});
         else if (GetLastError() != ERROR_INVALID_PARAMETER)
             unlisted_ = {"thread open", GetLastError(), entry.th32ThreadID};

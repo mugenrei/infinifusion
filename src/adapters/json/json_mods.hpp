@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,7 +16,7 @@ struct Mod {
     std::string id, name, version;
     int32_t priority{};
     bool enabled{true};
-    bool lua{};
+    std::optional<std::string> script;
     std::vector<Definition> definitions;
 
     std::string fingerprint;

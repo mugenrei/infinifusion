@@ -1,6 +1,9 @@
 #include "host/definitions.hpp"
+#include "core/path_identity.hpp"
 #include "core/table_patch.hpp"
 #include "formats/tbcr_schema.hpp"
+#include "host/description.hpp"
+#include "host/event_script.hpp"
 #include "host/values.hpp"
 #include "unreal/property_text.hpp"
 #include <algorithm>
@@ -18,110 +21,18 @@ namespace ids = formats::ids;
 using J = json::Value;
 using core::ErrorCode;
 
-constexpr std::array<std::string_view, 6> service_names{
-    "unreal.object",        "unreal.data_table", "unreal.console_variable",
-    "smtvv.script_message", "smtvv.tbcr",        "smtvv.unit_cap"};
-
-struct Refused : std::runtime_error {
-    ErrorCode code;
-    explicit Refused(const std::string& message, ErrorCode error = ErrorCode::InvalidArgument)
-        : std::runtime_error(message), code(error) {}
-};
-std::string in_quotes(std::string_view text) {
-    return "\"" + std::string(text) + "\"";
-}
-
-template <class F> auto within(const std::string& part, F&& f) -> decltype(f()) {
-    try {
-        return f();
-    } catch (const Refused& e) {
-        throw Refused(part + ": " + e.what(), e.code);
-    } catch (const std::runtime_error& e) {
-        throw Refused(part + ": " + e.what());
-    }
-}
-int64_t integer(const J& value, std::string_view field) {
-    const auto* n = value.number();
-    int64_t result{};
-    if (!n)
-        throw Refused(std::string(field) + " must be a whole number");
-    const auto r = std::from_chars(n->text.data(), n->text.data() + n->text.size(), result);
-    if (r.ec != std::errc{} || r.ptr != n->text.data() + n->text.size())
-        throw Refused(std::string(field) + " must be a whole number in range, not " + n->text);
-    return result;
-}
-int64_t integer(const J& value, std::string_view field, int64_t low, int64_t high) {
-    const auto n = integer(value, field);
-    if (n < low || n > high)
-        throw Refused(std::string(field) + " must be between " + std::to_string(low) + " and " +
-                      std::to_string(high));
-    return n;
-}
-uint32_t u32(const J& value, std::string_view field) {
-    return static_cast<uint32_t>(integer(value, field, 0, UINT32_MAX));
-}
-bool decimal(std::string_view text, uint64_t& out) {
-    const auto read = std::from_chars(text.data(), text.data() + text.size(), out);
-    return !text.empty() &&
-           std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; }) &&
-           read.ec == std::errc{} && read.ptr == text.data() + text.size();
-}
-std::string folded(std::string text) {
-    for (auto& c : text)
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<char>(c + ('a' - 'A'));
-    return text;
-}
-std::string text_of(const J& value, std::string_view field) {
-    const auto* s = value.string();
-    if (!s || s->empty())
-        throw Refused(std::string(field) + " must be a nonempty string");
-    if (s->find('\0') != std::string::npos)
-        throw Refused(std::string(field) + " contains NUL");
-    return *s;
-}
-
-class Fields {
-public:
-    Fields(const J& value, std::string_view service, std::initializer_list<std::string_view> known)
-        : value_(value) {
-        if (!value.object())
-            throw Refused(std::string(service) + " takes an object of fields (a table in Lua)");
-        std::set<std::string_view> seen;
-        for (const auto& [key, ignored] : *value.object()) {
-            if (!seen.insert(key).second)
-                throw Refused("field " + in_quotes(key) + " appears twice");
-            if (std::find(known.begin(), known.end(), key) == known.end()) {
-                std::string names;
-                for (const auto name : known)
-                    names += (names.empty() ? "" : ", ") + std::string(name);
-                throw Refused("unknown field " + in_quotes(key) + "; " + std::string(service) + " takes " + names);
-            }
-        }
-    }
-    const J* find(std::string_view key) const { return value_.find(key); }
-    std::string text(std::string_view key) const {
-        const auto* member = find(key);
-        if (!member)
-            throw Refused(std::string(key) + " is required");
-        return text_of(*member, key);
-    }
-    std::string optional_text(std::string_view key) const {
-        const auto* member = find(key);
-        return member ? text_of(*member, key) : std::string{};
-    }
-    std::optional<bool> flag(std::string_view key) const {
-        const auto* member = find(key);
-        if (!member)
-            return {};
-        if (!member->boolean())
-            throw Refused(std::string(key) + " must be true or false");
-        return *member->boolean();
-    }
-
-private:
-    const J& value_;
-};
+constexpr std::array<Service, 10> all_services{{
+    {"unreal.object"},
+    {"unreal.data_table"},
+    {"unreal.console_variable"},
+    {"unreal.material"},
+    {"smtvv.script_message"},
+    {"smtvv.tbcr"},
+    {"smtvv.unit_cap"},
+    {"smtvv.event_flag", "smtvv.tbcr"},
+    {"smtvv.event_script", "unreal.data_table", "smtvv.script_message"},
+    {"smtvv.mission_data", "smtvv.tbcr", "smtvv.script_message"},
+}};
 
 std::optional<Set::Symbol> label(const J& value, std::optional<uint64_t>& prefer) {
     if (!value.object() || !value.find("$id"))
@@ -141,7 +52,38 @@ std::optional<Set::Symbol> label(const J& value, std::optional<uint64_t>& prefer
 std::string described(const Set::Symbol& s) {
     return "{$id " + s.name + "}";
 }
-std::string site_text(const ids::Site& site) {
+
+std::string filled(std::string text, std::string_view mark, std::string_view with) {
+    for (auto at = text.find(mark); at != text.npos; at = text.find(mark, at + with.size()))
+        text.replace(at, mark.size(), with);
+    return text;
+}
+
+struct RewardWords {
+    std::string_view language, item, macca, none, next;
+};
+constexpr std::array<RewardWords, 13> reward_words{{
+    {"ja", "{item} × {count}", "{count}マッカ", "なし", "、"},
+    {"en", "{item} x{count}", "{count} Macca", "None", ", "},
+    {"de", "{item} x{count}", "{count} Macca", "Nichts", ", "},
+    {"es", "{item} x{count}", "{count} macca", "Ninguna", ", "},
+    {"fr", "{item} x{count}", "{count} macca", "Aucune", ", "},
+    {"it", "{item} x{count}", "{count} Macca", "Nessuna", ", "},
+    {"ko", "{item} ｘ {count}", "{count}마카", "없음", ", "},
+    {"pl", "{item} x {count}", "{count} szt. makki", "Brak", ", "},
+    {"pt", "{item} x{count}", "{count} Macca", "Nenhuma", ", "},
+    {"ru", "{item} ({count})", "{count} макки", "Отсутствует", ", "},
+    {"tr", "{count} {item}", "{count} Makka", "Yok", ", "},
+    {"zh-Hans", "{item} × {count}", "{count}魔货", "无", "、"},
+    {"zh-Hant", "{item}x{count}", "{count}魔貨", "無", "、"},
+}};
+
+std::string site_text(const ids::Space& space) {
+    if (space.name == "mission_id")
+        return "smtvv.mission_data";
+    if (space.name == "event_flag")
+        return "smtvv.event_flag";
+    const auto& site = space.defined_by;
     const std::string asset(site.asset.substr(site.asset.rfind('.') + 1));
     switch (site.kind) {
     case ids::Site::Kind::TableRow:
@@ -159,8 +101,8 @@ const ids::Space* site_space(const ids::Site& site) {
 }
 }
 
-std::span<const std::string_view> services() noexcept {
-    return service_names;
+std::span<const Service> services() noexcept {
+    return all_services;
 }
 
 struct Parser {
@@ -209,11 +151,13 @@ struct Parser {
             set.claims_.push_back({set.mod_, space, value, where});
     }
 
-    void rows(const J& description, bool table) {
+    void rows(const J& description, bool table, const std::string& needs = {},
+              const Set::Symbol* mission = {}, const ids::Space* holds = {}) {
         const std::string_view service = table ? "unreal.data_table" : "smtvv.script_message";
         const Fields fields(description, service,
-                            table ? std::initializer_list<std::string_view>{"asset", "row_struct", "row", "from",
-                                                                            "set", "expect", "remove"}
+                            table ? std::initializer_list<std::string_view>{"asset", "row_struct", "row",
+                                                                            "from", "set", "expect", "remove",
+                                                                            "before", "after"}
                                   : std::initializer_list<std::string_view>{"asset", "label", "from", "set",
                                                                             "expect", "remove"});
         const auto path = [&](std::string_view key) {
@@ -244,14 +188,15 @@ struct Parser {
         if (const auto remove = fields.flag("remove")) {
             if (!*remove)
                 throw Refused(where + ": remove takes only true; leave it out to keep the " + key);
-            if (fields.find("from") || fields.find("set"))
-                throw Refused(where + ": a removed " + key + " takes no from or set");
+            for (const auto* field : {"from", "set", "before", "after"})
+                if (fields.find(field))
+                    throw Refused(where + ": a removed " + key + " takes no " + field);
             operation = "remove";
         } else if (fields.find("from"))
             operation = "clone:" + entry_name("from", fields.text("from"));
         const bool removed = operation == "remove";
         if (const auto [seen, first] = rows_removed.try_emplace(
-                folded(std::string(service) + ' ' + object + ' ' + row_name), removed);
+                core::name_key(std::string(service) + ' ' + object + ' ' + row_name), removed);
             !first && seen->second != removed)
             throw Refused(where + ": this mod both sets and removes it");
         const ids::Site row_site{ids::Site::Kind::TableRow, object, 0, {}};
@@ -273,12 +218,23 @@ struct Parser {
             change.part = std::move(part);
             change.locator = {table ? "unreal.data_table" : "smtvv.script_message", object,
                               row_label ? std::string{} : row_name, guard};
-            change.row_label = row_label;
+            change.row_label = mission ? *mission : row_label;
             change.property = std::move(property);
             change.value = core::Value::string(std::move(text));
             set.changes_.push_back(std::move(change));
         };
         add("Operation", operation, {});
+        if (fields.find("before") && fields.find("after"))
+            throw Refused(where + ": give before or after, not both");
+        for (const std::string side : {"before", "after"})
+            if (fields.find(side)) {
+                const auto neighbour = entry_name(side, fields.text(side));
+                if (core::name_key(neighbour) == core::name_key(row_name))
+                    throw Refused(where + ": " + side + " names the row itself");
+                add("Place", side + ":" + neighbour, side);
+            }
+        if (!needs.empty())
+            add("Needs", needs, {});
 
         if (declared)
             for (const auto& free : declared->free_entry)
@@ -302,15 +258,173 @@ struct Parser {
                     throw Refused(part + (seen->second == field
                                               ? " appears twice"
                                               : " is the same field as " + in_quotes(seen->second)));
-                if (input.object() && input.find("$id"))
-                    throw Refused(part + ": $id is not supported in fields");
-                add(property + field, within(part, [&] { return text(input); }), name + "." + field);
+                std::optional<uint64_t> prefer;
+                if (auto s = label(input, prefer)) {
+                    if (!table || name != "set")
+                        throw Refused(part + ": $id is not supported here");
+                    use(*s, holds, part, prefer.has_value());
+                    add(property + field, "0", name + "." + field);
+                    set.changes_.back().value_label = std::move(s);
+                } else
+                    add(property + field, within(part, [&] { return text(input); }), name + "." + field);
             }
         };
         if (declared && fields.find("expect"))
             throw Refused(where + ": a " + key + " created with $id is new; it has no values to expect");
         field_values("expect", "ExpectedFields.", [](const J& input) { return values::property_text(input); });
         field_values("set", "Fields.", [](const J& input) { return values::field_text(input); });
+    }
+
+    void script(const J& description) {
+        for (const auto& part : event_script::parts(description, set.mod_)) {
+            const auto first = set.changes_.size();
+            within(part.command, [&] {
+                rows(part.description, part.row, part.needs, {}, ids::space("mission_id"));
+                return 0;
+            });
+            for (auto i = first; i < set.changes_.size(); ++i)
+                set.changes_[i].part = part.command;
+        }
+    }
+
+    void flag(const J& description) {
+        const Fields fields(description, "smtvv.event_flag", {"name"});
+        Set::Change change;
+        change.definition = definition;
+        change.drift = core::DriftPolicy::PersistentOverlay;
+        change.kind = Set::Change::Kind::TbcrAppend;
+        change.table.asset = "event_flag";
+        change.table.alias = "script";
+        change.append_id = fields.text("name");
+        change.where = "flag " + in_quotes(change.append_id);
+        if (change.append_id.size() > 31 || !core::TablePatchProvider::valid_row(change.append_id) ||
+            !std::all_of(change.append_id.begin(), change.append_id.end(),
+                         [](char c) { return c >= ' ' && c <= '~'; }))
+            throw Refused(
+                "name " + in_quotes(change.append_id) +
+                " is not a name the game can hold: it has up to 31 characters without accents, is not "
+                "None and has no . / \\ : \" ' [ or ]");
+        if (!append_ids.insert("event_flag " + core::name_key(change.append_id)).second)
+            throw Refused(change.where + " is defined twice");
+        const Set::Symbol own{change.append_id};
+        declare(own, ids::space("event_flag"), {}, change.where);
+        change.writes.push_back(
+            {{"name", {}, 0, tbcr::write_unique_name, {core::Value::string(change.append_id)}}, {}, {{}}});
+        change.writes.push_back(
+            {{"id", {}, 0, tbcr::write_unique_in_asset, {core::Value::unsigned_integer(0)}}, {}, {own}});
+        set.changes_.push_back(std::move(change));
+    }
+
+    void mission(const J& description) {
+        const Fields fields(description, "smtvv.mission_data",
+                            {"name", "title", "client", "description", "help", "items", "rewards", "macca",
+                             "exp", "level", "map"});
+        const auto name = fields.text("name");
+        const auto number = [](int64_t n) {
+            return J(json::Number{std::to_string(n)});
+        };
+        const auto text = [](std::string value) {
+            return J(std::move(value));
+        };
+        J::Object record_values{{"major_type", text("E_MISSION_MAJOR_SUB")}};
+        std::vector<std::pair<int64_t, int64_t>> rewards;
+        for (const auto* what : {"items", "rewards"}) {
+            const auto* list = fields.find(what);
+            if (!list)
+                continue;
+            if (!list->array() || list->array()->empty() || list->array()->size() > 4)
+                throw Refused(std::string(what) +
+                              " is a list of one to four, such as { item = 1, count = 3 }");
+            std::size_t at{};
+            for (const auto& given : *list->array())
+                within(std::string(what) + " " + std::to_string(++at), [&] {
+                    const Fields one(given, "an item", {"item", "count"});
+                    const auto* item = one.find("item");
+                    if (!item)
+                        throw Refused("item is required: its number");
+                    const auto* count = one.find("count");
+                    const bool asked = what == std::string_view("items");
+                    const auto place = (asked ? "conditions." : "rewards.") + std::to_string(at) + ".";
+                    if (asked)
+                        record_values.emplace_back(place + "type", text("E_MISSION_COND_ITEM"));
+                    const auto id = integer(*item, "item", 1, UINT16_MAX);
+                    const auto many = count ? integer(*count, "count", 1, UINT16_MAX) : 1;
+                    record_values.emplace_back(place + (asked ? "id" : "item_id"), number(id));
+                    record_values.emplace_back(place + "count", number(many));
+                    if (!asked)
+                        rewards.emplace_back(id, many);
+                    return 0;
+                });
+        }
+        if (fields.find("items"))
+            record_values.emplace_back("type", text("E_MISSION_TYPE_DELIVERY"));
+        for (const auto& [field, column] :
+             {std::pair{"macca", "reward_macca"}, std::pair{"exp", "reward_exp"},
+              std::pair{"level", "recommended_level"}, std::pair{"map", "report_map"}})
+            if (const auto* given = fields.find(field))
+                record_values.emplace_back(column, number(integer(*given, field, 0, INT32_MAX)));
+        const auto id = [&](const std::string& label) {
+            return J(J::Object{{"$id", text(label)}});
+        };
+        for (const auto& [end, column] :
+             {std::pair{"_accepted", "entry_flag"}, std::pair{"_ready", "conditions_flag"},
+              std::pair{"_completed", "completion_flags"}}) {
+            if (column == std::string_view("conditions_flag") && !fields.find("items"))
+                continue;
+            flag(J(J::Object{{"name", text(name + end)}}));
+            record_values.emplace_back(column, id(name + end));
+        }
+        record(J(J::Object{{"asset", text("mission")},
+                           {"table", text("missions")},
+                           {"entry", id(name)},
+                           {"set", J(std::move(record_values))}}));
+
+        const Set::Symbol own{name};
+        const auto say = [&](std::string_view kind, J value) {
+            rows(
+                J(J::Object{{"asset", text("/Game/Blueprints/Gamedata/BinTable/Mission/MissionInfo")},
+                            {"label", text("NotUsed_mis_info_{mission}_" + std::string(kind))},
+                            {"set", J(J::Object{{"MessageTextPages",
+                                                 J(J::Array{J(J::Object{{"$type", text("text")},
+                                                                        {"value", std::move(value)}})})}})}}),
+                false, {}, &own);
+        };
+        const auto three_digits = [](int64_t n) {
+            const auto digits = std::to_string(n);
+            return std::string(digits.size() < 3 ? 3 - digits.size() : 0, '0') + digits;
+        };
+        if (!fields.find("title"))
+            throw Refused("title is required: the quest's name in the log");
+        for (const auto& [field, kind] : {std::pair{"title", "name"}, std::pair{"client", "client"},
+                                          std::pair{"description", "explain"}, std::pair{"help", "help"}}) {
+            const auto* given = fields.find(field);
+            if (given && given->number()) {
+                if (field != std::string_view("client"))
+                    throw Refused(std::string(field) + " is a string, or one for each language");
+
+                say(kind, text("<enemy " + three_digits(integer(*given, field, 1, 9999)) + ">"));
+            } else
+                say(kind, given ? *given : text(""));
+        }
+
+        const auto* macca = fields.find("macca");
+        const auto pay = macca ? integer(*macca, "macca") : 0;
+        J::Object reward;
+        for (const auto& words : reward_words) {
+            std::string line;
+            const auto add = [&](std::string_view pattern, int64_t item, int64_t count) {
+                line += (line.empty() ? "" : std::string(words.next)) +
+                        filled(filled(std::string(pattern), "{item}", "<item " + three_digits(item) + ">"),
+                               "{count}", std::to_string(count));
+            };
+            for (const auto& [item, count] : rewards)
+                add(words.item, item, count);
+            if (pay > 0)
+                add(words.macca, 0, pay);
+            reward.emplace_back(std::string(words.language),
+                                text(line.empty() ? std::string(words.none) : line));
+        }
+        say("reward", J(std::move(reward)));
     }
 
     void object(const J& description) {
@@ -328,25 +442,62 @@ struct Parser {
             part = "component:" + fields.text("component");
         } else if (defaults)
             part = "defaults";
+        changes(fields, "property paths such as Speed or RelativeScale3D.X",
+                [&](auto& change, const auto& name, const J& input) {
+                    change.locator = {"unreal.object", path, part, fields.optional_text("class")};
+                    change.property = name;
+                    change.value = values::value(input);
+                });
+    }
+
+    void material(const J& description) {
+        const Fields fields(description, "unreal.material", {"object", "set", "persistent", "restore"});
+        const auto actor = unreal::engine_path(fields.text("object"));
+        values::refuse_localized_path(actor);
+        changes(fields, "the names of a material's parameters",
+                [&](auto& change, const auto& name, const J& input) {
+                    change.locator = {"unreal.material", actor, name, {}};
+                    change.property = "Value";
+                    if (input.number()) {
+                        change.value = values::value(input);
+                        return;
+                    }
+                    if (!input.object() || input.object()->empty())
+                        throw Refused("a parameter takes a number, or a colour as {R, G, B, A}");
+                    std::string colour;
+                    for (const auto& [part, number] : *input.object()) {
+                        if (part != "R" && part != "G" && part != "B" && part != "A")
+                            throw Refused("a colour has R, G, B and A, not " + in_quotes(part));
+                        if (!number.number())
+                            throw Refused(part + " must be a number");
+                        colour +=
+                            (colour.empty() ? "" : ",") + json::quote(part) + ":" + number.number()->text;
+                    }
+                    change.value = core::Value::json("{" + colour + "}");
+                });
+    }
+
+    template <class F> void changes(const Fields& fields, const std::string& takes, F&& fill) {
         const auto persistent = fields.flag("persistent").value_or(false);
         const auto restore = fields.flag("restore").value_or(true);
-        const auto* changes = fields.find("set");
-        if (!changes || !changes->object() || changes->object()->empty())
-            throw Refused("set is required: an object of property paths and values");
+        const auto* given = fields.find("set");
+        if (!given || !given->object() || given->object()->empty())
+            throw Refused("set is required: an object of " + takes + ", and values");
         std::set<std::string_view> names;
-        for (const auto& [name, input] : *changes->object()) {
+        for (const auto& [name, input] : *given->object()) {
             const auto where = "set." + name;
             if (name.empty())
-                throw Refused("set takes property paths such as Speed or Mesh.RelativeScale3D");
+                throw Refused("set takes " + takes);
             if (!names.insert(name).second)
                 throw Refused(where + " appears twice");
             Set::Change change;
             change.definition = definition;
             change.where = where;
             change.part = where;
-            change.locator = {"unreal.object", path, part, fields.optional_text("class")};
-            change.property = name;
-            change.value = within(where, [&] { return values::value(input); });
+            within(where, [&] {
+                fill(change, name, input);
+                return 0;
+            });
             change.drift = persistent ? core::DriftPolicy::PersistentOverlay : core::DriftPolicy::PreserveExternalChange;
             change.restore = restore ? core::RestorePolicy::Required : core::RestorePolicy::NoRestore;
             set.changes_.push_back(std::move(change));
@@ -372,6 +523,8 @@ struct Parser {
             table.index = u32(*selector, "table");
         if (const auto* size = fields.find("record_size"))
             table.record_size = u32(*size, "record_size");
+        if (const auto error = tbcr::check(table); !error.ok())
+            throw Refused(error.message, error.code);
 
         const auto* table_schema =
             asset_schema && !table.alias.empty() ? formats::tbcr::table(*asset_schema, table.alias) : nullptr;
@@ -467,25 +620,26 @@ struct Parser {
                 throw Refused(change.where + ": raw must be a list of {offset, type, value}");
             std::size_t index{};
             for (const auto& input : *raw->array()) {
-                const auto where = change.where + ": raw[" + std::to_string(index++) + "]";
-                within(where, [&] {
+                const auto part = "raw[" + std::to_string(index++) + "]";
+                const auto where = change.where + ": " + part;
+                Set::Write write;
+                write.part = part;
+                const auto* value = within(where, [&] {
                     const Fields raw_fields(input, "a raw write", {"offset", "type", "value"});
                     if (!table.record_size)
                         throw Refused("raw writes need record_size");
-                    Set::Write write;
-                    write.part = "raw[" + std::to_string(index - 1) + "]";
                     write.write.type = raw_fields.text("type");
                     const auto* offset = raw_fields.find("offset");
                     if (!offset)
                         throw Refused("offset is required");
                     write.write.offset = u32(*offset, "offset");
-                    const auto* value = raw_fields.find("value");
-                    if (!value)
+                    const auto* given = raw_fields.find("value");
+                    if (!given)
                         throw Refused("value is required");
-                    add_values(write, *value, where);
-                    change.writes.push_back(std::move(write));
-                    return 0;
+                    return given;
                 });
+                add_values(write, *value, where);
+                change.writes.push_back(std::move(write));
             }
         }
         if (change.writes.empty())
@@ -575,7 +729,8 @@ struct Parser {
     }
 };
 
-std::optional<Failure> Set::parse(std::string mod, std::span<const Input> inputs) {
+std::optional<Failure> Set::parse(std::string mod, std::span<const Input> inputs,
+                                  std::span<const ids::Declaration> elsewhere) {
     *this = {};
     mod_ = std::move(mod);
     Parser parser{*this};
@@ -592,28 +747,46 @@ std::optional<Failure> Set::parse(std::string mod, std::span<const Input> inputs
                 parser.object(*input.description);
             else if (input.service == "unreal.console_variable")
                 parser.console_variable(*input.description);
+            else if (input.service == "unreal.material")
+                parser.material(*input.description);
             else if (input.service == "smtvv.tbcr")
                 parser.record(*input.description);
             else if (input.service == "smtvv.unit_cap")
                 parser.contribution(*input.description);
+            else if (input.service == "smtvv.event_flag")
+                parser.flag(*input.description);
+            else if (input.service == "smtvv.event_script")
+                parser.script(*input.description);
+            else if (input.service == "smtvv.mission_data")
+                parser.mission(*input.description);
             else {
                 std::string names;
-                for (const auto name : service_names)
-                    names += (names.empty() ? "" : ", ") + std::string(name);
+                for (const auto& service : all_services)
+                    names += (names.empty() ? "" : ", ") + std::string(service.name);
                 throw Refused(in_quotes(input.service) + " is not a definition service; they are " + names,
                               ErrorCode::ProviderUnknown);
             }
         }
 
+        created_ = declarations_.size();
         for (const auto& use : parser.uses) {
             parser.definition = use.definition;
-            const auto found = std::find_if(declarations_.begin(), declarations_.end(),
-                                            [&](const auto& declaration) { return declaration.name == use.name; });
-            if (found == declarations_.end())
-                throw Refused(use.where + ": $id " + in_quotes(use.name) +
-                              " is only referred to; nothing in this mod creates it. Use the same label where the "
-                              "entry is defined" +
-                              (use.space ? " (" + site_text(use.space->defined_by) + ")" : std::string{}));
+            const auto called = [&](const ids::Declaration& declaration) {
+                return declaration.mod == mod_ && declaration.name == use.name;
+            };
+            auto found = std::find_if(declarations_.begin(), declarations_.end(), called);
+            if (found == declarations_.end()) {
+                const auto other = std::find_if(elsewhere.begin(), elsewhere.end(), called);
+                if (other == elsewhere.end())
+                    throw Refused(
+                        use.where + ": $id " + in_quotes(use.name) +
+                        " is only referred to; nothing in this mod creates it. Use the same label where "
+                        "the entry is defined" +
+                        (use.space ? " (" + site_text(*use.space) + ")" : std::string{}) +
+                        "; in Lua that comes first");
+                found = declarations_.insert(declarations_.end(), *other);
+                declared_in_.push_back(use.definition);
+            }
             if (use.space && use.space != found->space)
                 throw Refused(use.where + ": $id " + in_quotes(use.name) + " is a " + std::string(found->space->name) +
                               " but this field holds a " + std::string(use.space->name));
@@ -680,10 +853,21 @@ std::optional<Failure> Set::compile(std::span<const std::optional<std::uint64_t>
                 case Change::Kind::Assign: {
                     core::Assignment assignment;
                     assignment.locator = change.locator;
-                    if (change.row_label)
-                        assignment.locator.row = std::to_string(number(*change.row_label));
                     assignment.path = path(change.property);
                     assignment.value = change.value;
+                    if (change.value_label)
+                        assignment.value = core::Value::string(std::to_string(number(*change.value_label)));
+                    if (change.row_label && assignment.locator.row.empty())
+                        assignment.locator.row = std::to_string(number(*change.row_label));
+                    else if (change.row_label) {
+                        const auto n = std::to_string(number(*change.row_label));
+
+                        constexpr std::string_view mark = "{mission}";
+                        assignment.locator.row =
+                            filled(assignment.locator.row, mark,
+                                   std::string(n.size() < 4 ? 4 - n.size() : 0, '0') + n);
+                        assignment.value = core::Value::string(filled(change.value.as_string(), mark, n));
+                    }
                     assignment.drift_policy = change.drift;
                     assignment.restore_policy = change.restore;
                     push(change, std::move(assignment), change.part);

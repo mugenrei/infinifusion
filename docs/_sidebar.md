@@ -16,6 +16,7 @@
   * [HP above 999](/cases/hp-cap.md)
   * [A gift when a save loads](/cases/save-loaded.md)
   * [A new Miracle](/cases/new-miracle.md)
+  * [A small quest](/cases/first-request.md)
 
 * Types of assets
   * [What am I looking at?](/concepts/asset-types.md)
@@ -34,6 +35,10 @@
   * [Names and profiles](/assets/names-and-profiles.md)
   * [Skills](/assets/skills/SkillData.md)
   * [Special fusions](/assets/fusion/UniteTable.md)
+  * [Miracles](/assets/miracles/GodParameterDataTable.md)
+  * [Negotiation](/assets/battle/TalkBaseData.md)
+  * [The Magatsuhi gauge](/assets/battle/BattleCalcTable.md)
+  * [Quests](/assets/quests/MissionTable.md)
   * [Cameras](/assets/cameras.md)
   * [Demon Haunt](/assets/demon-haunt.md)
 
@@ -43,6 +48,9 @@
   * [Skill IDs](/ids/skills.md)
   * [Item IDs](/ids/items.md)
   * [Miracle IDs](/ids/miracles.md)
+  * [Quest IDs](/ids/missions.md)
+  * [Map IDs](/ids/maps.md)
+  * [Flags](/ids/flags.md)
   * [Race IDs](/ids/races.md)
   * [Elements and codes](/ids/elements.md)
   * [Talk type IDs](/ids/talk-types.md)
@@ -52,7 +60,8 @@
   * [Your first script](/lua/first-script.md)
   * [Ask, change, call, watch](/lua/game.md)
   * [Fast and correct](/lua/timing.md)
-  * [Game functions](/lua/functions.md)
+
+* <a href="#/game/" data-nosearch>The game's functions and rules</a>
 
 * Reference
   * [Everything, exactly](/REFERENCE.md)
@@ -61,6 +70,7 @@
   * [smtvv.script_message](/TEXT-SERVICES.md)
   * [smtvv.tbcr](/TBCR-SERVICES.md)
   * [smtvv.unit_cap](/UNIT-CAP-SERVICES.md)
+  * [smtvv.event_script, event_flag](/EVENT-SERVICES.md)
   * [Native plugins](/native-plugins.md)
 
 * [GitHub](https://github.com/mugenrei/infinifusion)

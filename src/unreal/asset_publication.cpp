@@ -2,6 +2,7 @@
 
 #include "unreal/managed_value_bridge.hpp"
 #include "unreal/object_discovery.hpp"
+#include "unreal/property_path.hpp"
 #include "unreal/publication_context.hpp"
 
 #include <stdexcept>
@@ -72,8 +73,8 @@ std::uint32_t import_fields(ReflectionBindings& bindings, ManagedValueBridge& va
             continue;
         auto* field = values.field(structure, name);
         if (!field)
-            throw std::runtime_error("field '" + name + "' was not found in " +
-                                     object_path(bindings, structure));
+            throw std::runtime_error(object_name(bindings, structure) + ": " +
+                                     no_field(bindings, structure, name));
         const auto info = bindings.property(field);
         if (info.offset < 0 || info.offset >= size || info.array_dim <= 0 || info.element_size <= 0 ||
             static_cast<std::int64_t>(info.element_size) * info.array_dim > size - info.offset)

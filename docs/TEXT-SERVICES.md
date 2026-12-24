@@ -48,7 +48,10 @@ Text that differs by language, and a copy of an entry under a new label:
 
 - `set`, `expect`, `from` and `remove` work as in
   [unreal.data_table](DATATABLE-SERVICES.md#the-example-in-each-form).
-- Labels name entries, not the numeric `MessageID`.
+- Labels name entries, not the numeric `MessageID`. Some of the game's code finds a line
+  by that number, event scripts among it, so a new entry gets one of its own, made from
+  its label (1,000,000,000 and up; the same each time). Give `MessageID` in `set` for
+  another. A number an entry of the asset has already is refused.
 - If `set` holds `MessageLabel`, it must equal the label being defined.
 - If the original asset has two entries with the same label, the asset cannot be
   published and is rejected.

@@ -481,6 +481,17 @@ struct LuaMod::Impl {
         lua_setfield(state, -2, member);
         lua_pop(state, 1);
     }
+
+    static int no_member(lua_State* state, const char* full, const char* member, int members) {
+        lua_pushfstring(state, "%s has no %s; it has", full, member);
+        const char* between = " ";
+        for (lua_pushnil(state); lua_next(state, members); between = ", ") {
+            lua_pop(state, 1);
+            lua_pushfstring(state, "%s%s%s", lua_tostring(state, -2), between, lua_tostring(state, -1));
+            lua_replace(state, -3);
+        }
+        return luaL_error(state, "%s", lua_tostring(state, -1));
+    }
     static int name_index(lua_State* state) {
         auto* name = static_cast<Name*>(luaL_checkudata(state, 1, name_type));
         const char* member = luaL_checkstring(state, 2);
@@ -493,7 +504,7 @@ struct LuaMod::Impl {
         const bool path = full[0] == '/';
         switch (name->members) {
         case Members::listed:
-            return luaL_error(state, "%s has no %s", full, member);
+            return no_member(state, full, member, members);
         case Members::services:
             push_name(state, name->mod, Members::functions, lua_pushfstring(state, "%s.%s", full, member));
             add_member(state, name->mod, "on", on_point);
@@ -593,6 +604,13 @@ struct LuaMod::Impl {
 
     static int on_point(lua_State* state) {
         const char* point = lua_tostring(state, lua_upvalueindex(2));
+        if (lua_type(state, 1) == LUA_TSTRING && std::strcmp(point, "infinifusion.tick"))
+            return luaL_error(state,
+                              "%s.on takes only a function; a library is watched by its functions: "
+                              "%s.<Function>.on(\"%s\", function)",
+                              point, point, lua_tostring(state, 1));
+        if (!lua_isfunction(state, 1))
+            return luaL_error(state, "%s.on takes a function", point);
         return watch(state, upvalue(state), point, {"", 0}, 1, point);
     }
 
@@ -845,15 +863,22 @@ struct LuaMod::Impl {
         return call_function(state, upvalue(state), text_at(state, 2), text_at(state, 3), 4, what);
     }
 
-    static int read_value(lua_State* state, IF_String provider, IF_String path, IF_String property) {
+    static int read_value(lua_State* state, IF_String provider, IF_String path,
+                          IF_String property = {"Value", 5}, IF_String row = {}) {
         auto* mod = upvalue(state);
         IF_Target target{};
         target.provider = provider;
         target.object_path = path;
+        target.row = row;
         if (!mod->ask([&](IF_Request* request) {
                 return mod->api.context_read(mod->context, &target, property, request);
-            }))
-            return luaL_error(state, "%s, %s: %s", path.data, property.data, mod->call_error.c_str());
+            })) {
+            const char* part = row.length                            ? row.data
+                               : std::strcmp(property.data, "Value") ? property.data
+                                                                     : "";
+            return luaL_error(state, "%s%s%s: %s", path.data, *part ? ", " : "", part,
+                              mod->call_error.c_str());
+        }
         push_reply(state, mod);
         return 1;
     }
@@ -868,12 +893,30 @@ struct LuaMod::Impl {
     static int console_variable_get(lua_State* state) {
         luaL_checkstring(state, 1);
         in_callback(state, upvalue(state), "unreal.console_variable.get");
-        return read_value(state, {"unreal.console_variable", 23}, text_at(state, 1), {"Value", 5});
+        return read_value(state, {"unreal.console_variable", 23}, text_at(state, 1));
+    }
+
+    static int material_get(lua_State* state) {
+        luaL_checkstring(state, 1);
+        const bool all = lua_isnoneornil(state, 2);
+        if (!all && !*luaL_checkstring(state, 2))
+            return luaL_argerror(state, 2, "a parameter has a name");
+        in_callback(state, upvalue(state), "unreal.material.get");
+        return read_value(state, {"unreal.material", 15}, text_at(state, 1), {"Value", 5},
+                          all ? IF_String{} : text_at(state, 2));
+    }
+
+    static int unit_get(lua_State* state) {
+        luaL_checkstring(state, 1);
+        in_callback(state, upvalue(state), "smtvv.unit.get");
+        return read_value(state, {"smtvv.unit", 10}, text_at(state, 1));
     }
 
     static int object_find(lua_State* state) {
         auto* mod = upvalue(state);
-        luaL_checktype(state, 1, LUA_TTABLE);
+        if (!lua_istable(state, 1))
+            return luaL_error(state, "unreal.object.find takes { class = ..., path = ..., defaults = ... }, "
+                                     "with a class, a path or both");
         in_callback(state, mod, "unreal.object.find");
         IF_ObjectQuery query{};
         query.size = sizeof(query);
@@ -1014,9 +1057,14 @@ struct LuaMod::Impl {
         new_type(state, call_type, call, nullptr);
 
         push_name(state, mod, Members::services, "smtvv");
+        lua_getiuservalue(state, -1, 2);
+        push_name(state, mod, Members::listed, "smtvv.unit");
+        add_member(state, mod, "get", unit_get);
+        lua_setfield(state, -2, "unit");
+        lua_pop(state, 1);
         lua_setglobal(state, "smtvv");
 
-        push_name(state, mod, Members::listed, "unreal");
+        push_name(state, mod, Members::services, "unreal");
         add_member(state, mod, "class", unreal_class);
         lua_getiuservalue(state, -1, 2);
         push_name(state, mod, Members::listed, "unreal.data_table");
@@ -1025,6 +1073,9 @@ struct LuaMod::Impl {
         push_name(state, mod, Members::listed, "unreal.console_variable");
         add_member(state, mod, "get", console_variable_get);
         lua_setfield(state, -2, "console_variable");
+        push_name(state, mod, Members::listed, "unreal.material");
+        add_member(state, mod, "get", material_get);
+        lua_setfield(state, -2, "material");
         push_name(state, mod, Members::listed, "unreal.object");
         add_member(state, mod, "find", object_find);
         add_member(state, mod, "get", object_get);

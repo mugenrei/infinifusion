@@ -1,5 +1,6 @@
 #include "client_settings.hpp"
 
+#include "platform/filesystem.hpp"
 #include "unreal/engine_text.hpp"
 
 #include <algorithm>
@@ -109,7 +110,7 @@ private:
 };
 
 std::filesystem::path resolve(const std::filesystem::path& path, const std::filesystem::path& base) {
-    const auto device = path.generic_string().find(":/");
+    const auto device = platform::path_text(path).find(":/");
     return path.is_absolute() || (device != std::string::npos && device > 0) ? path : base / path;
 }
 }

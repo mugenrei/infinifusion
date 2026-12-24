@@ -95,7 +95,7 @@ depends on when the game reads that data:
 | A status screen camera | Each time you open the screen |
 | A demon's Blueprint: scale, reach | When the game makes the next one: another area, another battle |
 | A demon's name in the party menu | After a restart |
-| `main.lua` | After a restart |
+| `main.lua` | At once: it runs again from the top, and what the old one changed is taken back |
 | Anything the game copied when it started | After a restart |
 
 When in doubt: reopen the menu, then change area, then restart.

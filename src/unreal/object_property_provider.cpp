@@ -2,7 +2,6 @@
 
 #include "platform/services.hpp"
 #include "unreal/property_path.hpp"
-#include "unreal/property_scalar.hpp"
 #include "unreal/property_text.hpp"
 #include "unreal/value_reader.hpp"
 
@@ -221,7 +220,11 @@ struct ObjectPropertyProvider::Impl {
     }
 
     core::Result<core::FieldType> field_type(const ResolvedLeaf& leaf) {
-        return scalar_field_type(bindings, leaf.property, leaf.type);
+        try {
+            return ValueReader(bindings, operations, bridge, libraries).scalar_type(leaf.property);
+        } catch (const core::Error& failure) {
+            return failure;
+        }
     }
 
     core::Result<std::string> input_text(const Binding& binding, const Value& value) {
@@ -243,11 +246,7 @@ struct ObjectPropertyProvider::Impl {
             if (!decoded)
                 return decoded.error();
             if (scalar->kind == core::ScalarKind::Enum) {
-                if (value.kind() == core::ValueKind::EnumSymbol)
-                    converted.value = PropertyEnum{value.as_enum().symbol};
-                else if (value.kind() == core::ValueKind::String)
-                    converted.value = PropertyEnum{value.as_string()};
-                else if (decoded->kind() == core::ValueKind::EnumSymbol)
+                if (decoded->kind() == core::ValueKind::EnumSymbol)
                     converted.value = PropertyEnum{decoded->as_enum().symbol};
                 else if (decoded->kind() == core::ValueKind::SignedInteger)
                     converted.value = decoded->as_signed();

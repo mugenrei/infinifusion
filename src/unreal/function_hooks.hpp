@@ -25,7 +25,7 @@ public:
 
     void tick(std::chrono::steady_clock::time_point now);
 
-    void object_loaded() noexcept;
+    void object_loaded(std::string path);
 
     struct Impl;
 

@@ -40,6 +40,7 @@ std::string object_path(ObjectBindings& bindings, const void* address) {
 std::string object_path(ObjectBindings& bindings, const void* address, std::optional<ObjectRecord> record) {
     if (!address)
         return {};
+    const platform::ReadScope reads;
     std::vector<std::string> parts;
     std::unordered_set<const void*> visited;
     for (const void* current = address; current; current = record->outer) {
@@ -227,6 +228,10 @@ core::Result<ObjectDiscovery::Resolved> ObjectDiscovery::find(std::string_view p
     if (!object.value())
         return make_error(ErrorCode::NotFound, spelled + " is not loaded, or does not exist");
     return certify(object.value());
+}
+
+core::Result<void*> ObjectDiscovery::load(std::string_view path) {
+    return loader_ ? loader_(engine_path(path)) : nullptr;
 }
 
 core::Result<ObjectDiscovery::Resolved> ObjectDiscovery::scan(std::string_view path) {

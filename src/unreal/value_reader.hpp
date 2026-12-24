@@ -38,6 +38,8 @@ public:
 
     core::Value value(void* field, const void* address, bool single_element = false);
 
+    core::Result<core::FieldType> scalar_type(void* field);
+
 private:
     struct Member {
         void* field{};
@@ -45,9 +47,10 @@ private:
     };
     const PropertyMetadata& metadata(void* field);
     const std::vector<Member>& members(void* type);
-    const core::FieldType* scalar(void* field, const PropertyMetadata& info);
+    const core::FieldType* scalar(void* field);
     std::optional<std::array<std::uint8_t, 8>> scalar_bytes(void* field, const core::FieldType& type,
                                                             const void* address);
+    void add_authored_names(core::FieldType& type, void* enumeration);
     std::size_t alignment(void* field);
     void step() const;
     std::string unreadable(const PropertyMetadata& info, const void* address, std::string_view why);

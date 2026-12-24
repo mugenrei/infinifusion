@@ -1,5 +1,7 @@
 #pragma once
 
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <initializer_list>
 #include <optional>
@@ -102,6 +104,16 @@ inline char* write_quoted(char* out, std::string_view text) noexcept {
     std::string out(quoted_size(text), '\0');
     write_quoted(out.data(), text);
     return out;
+}
+
+template <class T> [[nodiscard]] std::string real(T value) {
+    if (!std::isfinite(value))
+        return std::isnan(value) ? "\"nan\"" : value > 0 ? "\"inf\"" : "\"-inf\"";
+    char buffer[32];
+    std::string text(buffer, std::to_chars(buffer, buffer + sizeof(buffer), value).ptr);
+    if (text.find_first_of(".e") == std::string::npos)
+        text += ".0";
+    return text;
 }
 
 [[nodiscard]] std::string stringify(const Value& value);

@@ -1,4 +1,5 @@
 #include "unreal/game_services.hpp"
+#include "unreal/library_names.hpp"
 #include "unreal/object_reflection.hpp"
 #include "unreal/property_path.hpp"
 #include "unreal/reflected_name.hpp"
@@ -12,7 +13,6 @@
 #include <map>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 namespace infinifusion::unreal {
@@ -28,16 +28,6 @@ class GameServices final : public infinifusion::host::GameServices,
     EngineLibraries& libraries_;
     ManagedValueBridge bridge_;
     using Parameters = std::vector<std::pair<void*, PropertyMetadata>>;
-    static constexpr std::uint64_t const_flag = 0x2, out_flag = 0x100, return_flag = 0x400,
-                                   reference_flag = 0x8000000;
-
-    static bool is_input(const PropertyMetadata& info) {
-        return !(info.flags & return_flag) &&
-               (!(info.flags & out_flag) || (info.flags & (reference_flag | const_flag)));
-    }
-    static bool is_output(const PropertyMetadata& info) {
-        return (info.flags & return_flag) || ((info.flags & out_flag) && !(info.flags & const_flag));
-    }
 
     static bool is_world_context(const PropertyMetadata& info) {
         return info.type == "ObjectProperty" && info.array_dim == 1 && is_input(info) &&
@@ -75,30 +65,6 @@ class GameServices final : public infinifusion::host::GameServices,
         Observation out;
         out.registry = *registry;
         return out;
-    }
-
-    void* interface_function(Observation& out, void* receiver, const std::string& path,
-                             std::chrono::steady_clock::time_point deadline) {
-        const auto dot = path.rfind('.');
-        if (dot == std::string::npos || dot + 1 == path.size())
-            fail(Code::InvalidArgument, "interface function path needs /Script/Module.Interface.Function");
-        const auto interface_path = path.substr(0, dot);
-        const auto interface = discovery_.find(interface_path);
-        if (!interface)
-            throw interface.error();
-        if (!base_class(bindings_, interface->object, "/Script/CoreUObject.Interface"))
-            fail(Code::TypeMismatch, interface_path + " is not an interface class");
-        infinifusion::host::FunctionCall check;
-        check.target = {"unreal.object", "/Script/Engine.KismetSystemLibrary", "defaults", {}};
-        check.function = "DoesImplementInterface";
-        check.arguments = "{\"TestObject\":" + quote(object_path_cached(out, receiver)) +
-                          ",\"Interface\":" + quote(interface_path) + "}";
-        const auto answer = invoke(check, deadline);
-        if (!answer.error.ok())
-            throw answer.error;
-        if (answer.json.find("\"ReturnValue\":true") == std::string::npos)
-            fail(Code::TypeMismatch, "target does not implement " + interface_path);
-        return function_named(out, interface->object, std::string_view(path).substr(dot + 1));
     }
 
 public:
@@ -172,6 +138,9 @@ public:
                             live->serial,
                             live->flags};
                     } catch (const Error& error) {
+
+                        if (error.code == Code::NotReady || error.code == Code::TargetExpired)
+                            return infinifusion::host::ObjectSearchStep{std::monostate{}};
                         return error;
                     } catch (const std::exception& error) {
                         return infinifusion::core::make_error(Code::ReadFailed, error.what());
@@ -204,7 +173,17 @@ public:
             auto out = observation();
             if (std::chrono::steady_clock::now() >= deadline)
                 fail(Code::NotReady, "invocation callback deadline elapsed before preparation");
-            const auto selected = targets_.select_receiver(call.target);
+            auto selected = targets_.select_receiver(call.target);
+
+            if (!selected && selected.error().code == Code::NotFound) {
+                const auto loaded = discovery_.load(call.target.target);
+                if (!loaded)
+                    throw loaded.error();
+                if (loaded.value()) {
+                    out = observation();
+                    selected = targets_.select_receiver(call.target);
+                }
+            }
             if (!selected)
                 throw selected.error();
             const auto& identity = selected->identity;
@@ -219,20 +198,21 @@ public:
                 fail(Code::TypeMismatch,
                      "invoke an object or existing class defaults, not the UClass itself");
             auto* function = function_named(out, identity.klass, call.function);
-
-            const bool from_interface = !function && call.function.starts_with('/');
-            if (from_interface)
-                function = interface_function(out, object, call.function, deadline);
             if (!function)
                 fail(Code::PathNotFound,
-                     object_path_cached(out, identity.klass) + " has no function " + call.function);
+                     no_function(out, identity.klass,
+                                 call.target.target.starts_with('/') ? object_path_cached(out, identity.klass)
+                                                                     : call.target.target,
+                                 call.function));
             const auto flags =
                 required<std::uint32_t>(function, bindings_.reflection_layout().function_flags);
             if (flags & (0x40u | 0x10000u | 0x100000u))
                 fail(Code::CapabilityUnavailable,
                      "network/delegate dispatch requires a distinct supported contract");
 
-            if ((identity.flags & object_flag::class_default) && !(flags & 0x2000u) && !from_interface)
+            if ((identity.flags & object_flag::class_default) && !(flags & 0x2000u) &&
+                !base_class(bindings_, required<void*>(function, bindings_.reflection_layout().object_outer),
+                            "/Script/CoreUObject.Interface"))
                 fail(Code::InvalidArgument, "instance function cannot execute on class defaults");
             const auto parameter_bytes =
                 required<std::uint16_t>(function, bindings_.reflection_layout().function_parameter_bytes);
@@ -248,33 +228,27 @@ public:
 
             std::optional<platform::ReadScope> reads(std::in_place);
             Parameters parameters;
-            std::unordered_set<void*> seen;
-            auto* property = required<void*>(function, bindings_.reflection_layout().fields.first_property);
             bool found_return{};
-            while (property) {
-                if (!seen.insert(property).second)
-                    fail(Code::InvalidArgument, "function property chain cycle");
-                certify_field(out, property);
-                const auto info = metadata(out, property);
-                if (info.flags & 0x80u) {
-                    if (static_cast<std::uint64_t>(info.offset) +
-                            static_cast<std::uint64_t>(info.element_size) * info.array_dim >
-                        parameter_bytes)
-                        fail(Code::TypeMismatch, "parameter exceeds certified frame bounds");
-                    if (info.flags & 0x400u) {
-                        found_return = true;
-                        if (info.offset != return_offset)
-                            fail(Code::TypeMismatch, "return parameter offset mismatch");
-                    }
-                    parameters.emplace_back(property, info);
+            for (auto* property : ObjectReflection::parameters(out, function)) {
+                const auto& info = metadata(out, property);
+                if (info.flags & return_flag) {
+                    found_return = true;
+                    if (info.offset != return_offset)
+                        fail(Code::TypeMismatch, "return parameter offset mismatch");
                 }
-                property = required<void*>(property, bindings_.reflection_layout().fields.next_property);
+                parameters.emplace_back(property, info);
             }
             if (parameters.size() != num_parameters || found_return != (return_offset != 0xFFFF))
                 fail(Code::TypeMismatch, "function parameter metadata inconsistent");
             const auto function_identity = discovery_.certify(function, out.registry);
             if (!function_identity)
                 throw function_identity.error();
+            if (takes_any_type(object_name(bindings_, function_identity->outer),
+                               bindings_.name(function_identity->name)))
+                fail(Code::CapabilityUnavailable,
+                     call.function +
+                         " takes a value of any type, which only a Blueprint can give it; a script "
+                         "has its own lists and tables, and unreal.object sets a property");
             auto entry = certify_dispatch(object);
             reads.reset();
             if (parameter_bytes) {
@@ -437,15 +411,12 @@ public:
                 quarantine();
                 fail(Code::LifetimeUnverifiable, "registry unavailable after dispatch");
             }
-            const auto current_object = discovery_.certify(object, *current_registry);
             const auto current_function = discovery_.certify(function, *current_registry);
-            if (!current_object || !current_function || current_object->index != identity.index ||
-                !same_serial(identity.serial, current_object->serial) ||
-                current_function->index != live_function->index ||
+            if (!current_function || current_function->index != live_function->index ||
                 !same_serial(live_function->serial, current_function->serial)) {
                 quarantine();
                 fail(Code::LifetimeUnverifiable,
-                     "receiver/function expired after dispatch; outputs unavailable");
+                     "the function is gone after the call; its results cannot be read");
             }
             reads.reset();
 

@@ -160,7 +160,8 @@ struct Objects {
         "c4205bc333c04883c4205bc3");
     static constexpr std::uintptr_t default_postload_rva = 0x01062740;
     static constexpr std::ptrdiff_t postload_slot = 0x70;
-    static constexpr auto reflection = reflection_layout({0x50, 0x08, 0x28, 0x38, 0x3c, 0x40, 0x4c});
+
+    static constexpr auto reflection = reflection_layout({0x50, 0x08, 0x28, 0x38, 0x3c, 0x40, 0x4c}, 0x1d8);
 };
 
 struct ScriptCalls {

@@ -1,5 +1,6 @@
 #include "unreal/property_path.hpp"
 #include "core/field_name.hpp"
+#include "core/suggest.hpp"
 #include "unreal/object_discovery.hpp"
 #include "unreal/reflected_name.hpp"
 #include "unreal/property_chain.hpp"
@@ -115,12 +116,21 @@ void* find_field(ReflectionBindings& runtime, const void* struct_type, std::stri
     return authored;
 }
 
+std::string no_field(ReflectionBindings& runtime, const void* struct_type, std::string_view requested) {
+    std::vector<std::string> names;
+    visit_property_names(struct_type, runtime.reflection_layout().fields, [&](void*, const Name& name) {
+        names.emplace_back(core::authored_field_name(runtime.name(name)));
+        return true;
+    });
+    return "there is no " + std::string(requested) + core::known_names(requested, names);
+}
+
 void* match_property(ReflectionBindings& runtime, const void* struct_type, std::string_view requested,
                      std::string& error) {
     try {
         if (auto* property = find_field(runtime, struct_type, requested))
             return property;
-        error = "property '" + std::string(requested) + "' was not found";
+        error = no_field(runtime, struct_type, requested);
     } catch (const std::runtime_error& failure) {
         error = failure.what();
     }
@@ -262,7 +272,10 @@ std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_
         }
 
         if (info.type != "StructProperty") {
-            error = "property '" + info.name + "' is not a struct and cannot contain another segment";
+            error =
+                info.name + (info.type == "ObjectProperty"
+                                 ? " is another object: read it, then ask that one for the rest of the path"
+                                 : " is no struct, so nothing in it has a name");
             return std::nullopt;
         }
         current_struct =

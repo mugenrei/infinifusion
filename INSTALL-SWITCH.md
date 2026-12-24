@@ -23,7 +23,7 @@ SD card/
     install-manifest.json   list of installed files and their hashes
     mods/                   your mods, one folder each
     plugins/                for native plugins; nothing to put here yet (see below)
-    logs/                   log files, written when the game runs
+    infinifusion.log        the log, written when the game runs
 ```
 
 ## Install
@@ -43,11 +43,11 @@ Mods made for Infinifusion 1.0, 1.1 or 1.2 do not load: get each mod's version f
    `sd:/infinifusion/mods/`.
 2. Start the game normally from the HOME menu.
 
-How to write mods is described at <http://mugenrei.com/infinifusion/>, and in
+How to write mods is described at <https://mugenrei.com/infinifusion/>, and in
 `docs/REFERENCE.md`, which comes with this package.
 
 A mod's `main.lua` is a script that reacts to the game while you play. It loads
-with its mod; changes to it need a restart. To turn a mod off without removing
+with its mod, and runs again from the top when it changes. To turn a mod off without removing
 it, set `"enabled": false` in its `mod.json`.
 
 Native plugins are not ready on the Switch. Infinifusion looks for `.nro` files in the
@@ -67,7 +67,8 @@ area or restart the game.
 
 ## If something goes wrong
 
-Logs are written to `sd:/infinifusion/logs/`. Read the log after you close the game. Each
+The log is `sd:/infinifusion/infinifusion.log`; the one of the run before is
+`infinifusion.previous.log`. Read it after you close the game. Each
 mod change is there with its result, for example `state=Applied error=None`.
 
 To report a problem, set `DebugMode=true` in `infinifusion/infinifusion.ini`, repeat the

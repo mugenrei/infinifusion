@@ -6,6 +6,7 @@
 #include "runtime/shared/reload_signal.hpp"
 #include "runtime/build_profile.hpp"
 #include "infinifusion_version.hpp"
+#include "runtime/log_file.hpp"
 #include "runtime/log_queue.hpp"
 #include "host/api_host.hpp"
 #include "platform/switch/game_file_device.hpp"
@@ -25,6 +26,7 @@ extern "C" {
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <fstream>
@@ -56,9 +58,17 @@ void write_log(std::string_view text) noexcept {
         text.remove_prefix(count);
     } while (!text.empty());
 }
-void log(std::string_view text) noexcept {
+
+std::string log_record(std::string_view level, std::string_view text) {
+    static const auto first = std::chrono::steady_clock::now();
+    char time[32]{};
+    std::snprintf(time, sizeof(time), "[%.3f] [",
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - first).count());
+    return std::string(time).append(level).append("] ").append(text);
+}
+void log(std::string_view level, std::string_view text) noexcept {
     try {
-        api_logs.push(std::string(text));
+        api_logs.push(log_record(level, text));
     } catch (...) {
         api_logs.lost();
     }
@@ -67,7 +77,8 @@ void flush_logs(platform::switch_runtime::FileLog* file = nullptr, bool* failed 
     std::vector<std::string> records;
     api_logs.take(records);
     if (const auto lost = api_logs.take_lost())
-        records.push_back("log out of memory; records lost=" + std::to_string(lost));
+        records.push_back(
+            log_record("ERROR", "Runtime log out of memory; records lost=" + std::to_string(lost)));
     for (const auto& record : records) {
         write_log(record);
         if (file && file->is_open() && failed && !*failed) {
@@ -108,13 +119,13 @@ std::string heap_text(std::string_view where) {
 }
 void log_heap(std::string_view where) noexcept {
     try {
-        log(heap_text(where));
+        log("INFO", heap_text(where));
     } catch (...) {
-        log("Module heap state could not be formatted");
+        log("WARN", "Module heap state could not be formatted");
     }
 }
 [[noreturn]] void fatal(std::string_view why = "TBCR recovery uncertain; consumer withheld") noexcept {
-    log("fatal: " + std::string(why));
+    log("ERROR", "fatal: " + std::string(why));
     svcBreak(BreakReason_Assert, 0, 0);
     for (;;)
         asm volatile("yield" ::: "memory");
@@ -135,11 +146,11 @@ struct ApiRuntime : SharedRuntime {
             make_value_operations(base), make_engine_allocator(base), make_object_serial_operation(base),
             make_function_dispatcher(base), [this](std::string_view level, std::string_view message) {
                 if (log_enabled(level, settings.debug_logging))
-                    switch_runtime::log(message);
+                    switch_runtime::log(level, message);
             });
     }
     platform::switch_runtime::FileLog file_log;
-    std::string log_directory;
+    std::filesystem::path directory;
     bool file_log_failed{};
     ClientSettings settings;
     ClientPaths paths;
@@ -151,8 +162,15 @@ struct ApiRuntime : SharedRuntime {
     std::atomic<bool> admitted{}, startup_requested{}, startup_complete{};
     std::atomic_flag startup_active = ATOMIC_FLAG_INIT;
     std::unique_ptr<platform::NativeModuleLoader> module_loader;
+    void open_log() {
+        if (file_log.is_open())
+            return;
+        const auto path = next_log(directory).string();
+        const auto result = file_log.open(path.c_str());
+        write_log(result ? "SD log unavailable result=" + std::to_string(result) : "SD log=" + path);
+    }
     void logs() {
-        host.drain_logs([this](std::string_view message) { switch_runtime::log(message); });
+        host.drain_logs([this](std::string_view message) { switch_runtime::log("API", message); });
         flush_logs(&file_log, &file_log_failed);
     }
 };
@@ -160,17 +178,11 @@ struct ApiRuntime : SharedRuntime {
 std::atomic<ApiRuntime*> runtime_state{};
 std::atomic_flag runtime_starting = ATOMIC_FLAG_INIT;
 
-void startup_diagnostics(ApiRuntime& runtime, std::string_view message) noexcept {
+void startup_diagnostics(ApiRuntime& runtime, std::string_view level, std::string_view message) noexcept {
     write_log(message);
     try {
-        if (!runtime.file_log.is_open() && !runtime.log_directory.empty()) {
-            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            const auto path = runtime.log_directory + "/startup-" + std::to_string(stamp) + ".log";
-            const auto result = runtime.file_log.open(path.c_str());
-            write_log(result ? "SD startup log unavailable result=" + std::to_string(result)
-                             : "SD startup log=" + path);
-        }
-        log(message);
+        runtime.open_log();
+        log(level, message);
         runtime.logs();
     } catch (...) {
         write_log("Startup log could not be copied");
@@ -205,12 +217,12 @@ bool manual_reload(ApiRuntime& runtime) {
         runtime.control_error.clear();
         const bool changed = runtime.reload_signal.observe(token);
         if (changed)
-            log("Manual JSON reload requested by a stable reload.request token");
+            log("INFO", "Manual JSON reload requested by a stable reload.request token");
         return changed;
     } catch (const std::exception& error) {
         if (runtime.control_error != error.what()) {
             runtime.control_error = error.what();
-            log(runtime.control_error);
+            log("ERROR", runtime.control_error);
         }
         return false;
     }
@@ -219,13 +231,7 @@ bool manual_reload(ApiRuntime& runtime) {
 void client_work(void* context) noexcept {
     auto& runtime = *static_cast<ApiRuntime*>(context);
     runtime.guarded("the client worker", [&] {
-        if (!runtime.file_log.is_open()) {
-            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            const auto path = runtime.log_directory + "/runtime-" + std::to_string(stamp) + ".log";
-            const auto opened = runtime.file_log.open(path.c_str());
-            write_log(opened ? "SD log unavailable result=" + std::to_string(opened) : "SD log=" + path);
-        } else
-            write_log("SD startup log continues on client worker");
+        runtime.open_log();
         std::uint64_t regions = 0, in_use = 0;
         auto next_heap_line = std::chrono::steady_clock::now();
         for (;;) {
@@ -266,7 +272,8 @@ void complete_client_startup(ApiRuntime& runtime) noexcept {
                     const auto outcome =
                         platform::switch_runtime::native_loader_initialization_result(configured_sdk);
                     if (outcome && *outcome)
-                        log("SDK native loader initialization failed result=" + std::to_string(*outcome));
+                        log("ERROR",
+                            "SDK native loader initialization failed result=" + std::to_string(*outcome));
                 }
                 const bool complete =
                     !runtime.settings.api_enabled ||
@@ -281,8 +288,10 @@ void complete_client_startup(ApiRuntime& runtime) noexcept {
                                             runtime.paths.mods_directory, runtime.settings.hot_reload,
                                             std::chrono::milliseconds(runtime.settings.poll_interval_ms),
                                             runtime.paths.ids_file});
-                    log(runtime.mods_started ? "Mods started at the startup boundary"
-                                             : "The mods folder could not be read; the mod logs say why");
+                    if (runtime.mods_started)
+                        log("INFO", "Mods started at the startup boundary");
+                    else
+                        log("ERROR", "The mods folder could not be read; the mod logs say why");
                     log_heap("after the mods started");
                     runtime.startup_complete.store(true, std::memory_order_release);
                     runtime.engine().admit_clients();
@@ -290,19 +299,20 @@ void complete_client_startup(ApiRuntime& runtime) noexcept {
                     if (const auto error = platform::start_worker(client_work, &runtime)) {
                         const auto why = "no thread for the mods, result=" + std::to_string(error);
                         runtime.host.fault(why);
-                        startup_diagnostics(runtime, why);
+                        startup_diagnostics(runtime, "ERROR", why);
                     } else {
                         runtime.admitted.store(true, std::memory_order_release);
-                        log("Configured clients admitted at filesystem/native startup boundary");
+                        log("INFO", "Configured clients admitted at filesystem/native startup boundary");
                     }
                 } else
-                    startup_diagnostics(runtime, "Native client startup pending actual SDK loader readiness");
+                    startup_diagnostics(runtime, "INFO",
+                                        "Native client startup pending actual SDK loader readiness");
             }
         });
         if (!worked) {
             runtime.startup_complete.store(true, std::memory_order_release);
             log_heap("at the fault");
-            startup_diagnostics(runtime, "client startup failed; API stopped");
+            startup_diagnostics(runtime, "ERROR", "client startup failed; API stopped");
         }
         runtime.startup_active.clear(std::memory_order_release);
         if (!runtime.startup_requested.load(std::memory_order_acquire) ||
@@ -378,14 +388,15 @@ void start_mounted_runtime(const char* mounted_name) noexcept {
                     std::min(sdk_identity.size(), sizeof(backend.sdk_image) - 1));
         backend.object_registry_rva = build::Objects::registry_rva;
         owned->host.set_backend_info(backend);
-        owned->log_directory = (directory / "logs").string();
+        owned->directory = directory;
         owned->reload_file = directory / "reload.request";
         ClientSettings defaults;
         defaults.mods_directory = "mods";
         defaults.plugins_directory = "plugins";
         auto settings = read_client_settings(directory / "infinifusion.ini", defaults);
         if (!settings) {
-            startup_diagnostics(*owned, "Client configuration rejected: " + settings.error().message);
+            startup_diagnostics(*owned, "ERROR",
+                                "Client configuration rejected: " + settings.error().message);
             return;
         }
         owned->settings = std::move(settings.value());
@@ -402,7 +413,7 @@ void start_mounted_runtime(const char* mounted_name) noexcept {
         if (!native_loader_observer_ready.load(std::memory_order_acquire)) {
 
             owned->settings.native_plugins.clear();
-            log("Native plugins are not loaded: the SDK initialization observer is unavailable");
+            log("WARN", "Native plugins are not loaded: the SDK initialization observer is unavailable");
         }
         owned->module_loader = platform::switch_runtime::make_native_module_loader(configured_sdk);
         if (unit_cap_ready.load(std::memory_order_acquire))
@@ -411,10 +422,10 @@ void start_mounted_runtime(const char* mounted_name) noexcept {
                                                  : std::span<const game::CodeSite>{},
                                              replace_code_site);
         else
-            log("Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
+            log("WARN", "Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
         owned->engine().enable_capacities(configured_base, build::Capacity::bindings, replace_code_site);
-        log("Infinifusion " INFINIFUSION_VERSION "; product profile=" + std::string(profile_name) +
-            "; engine target=SMTVV Switch 1.0.3; startup hook certificates attached");
+        log("INFO", "Infinifusion " INFINIFUSION_VERSION "; product profile=" + std::string(profile_name) +
+                        "; engine target=SMTVV Switch 1.0.3; startup hook certificates attached");
         log_heap("at startup");
         auto* runtime = owned.release();
         runtime_state.store(runtime, std::memory_order_release);
@@ -426,13 +437,13 @@ void start_mounted_runtime(const char* mounted_name) noexcept {
     }
 }
 
-void execute_api_tick() noexcept {
-    with_api("a frame", [](ApiRuntime& runtime) {
+void execute_api_tick(float seconds) noexcept {
+    with_api("a frame", [seconds](ApiRuntime& runtime) {
         if (!runtime.admitted.load(std::memory_order_acquire))
             return;
         const auto started = std::chrono::steady_clock::now();
         runtime.engine().tick(started + std::chrono::microseconds(runtime.settings.callback_budget_us),
-                              started);
+                              started, seconds);
     });
 }
 void before_object_postload(void* object) noexcept {

@@ -3,6 +3,7 @@
 
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace infinifusion::unreal {
 
@@ -20,6 +21,7 @@ bool slot_allocated(const SparseContainerHeader&, std::int32_t index);
 bool sparse_header_valid(const SparseContainerHeader&);
 
 using TableRows = std::unordered_map<Name, void*, NameHash>;
-std::optional<TableRows> table_rows(const ReflectionBindings&, const void* table);
+std::optional<TableRows> table_rows(const ReflectionBindings&, const void* table,
+                                    std::vector<Name>* slots = nullptr);
 
 }

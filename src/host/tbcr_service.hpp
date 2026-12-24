@@ -16,7 +16,12 @@ struct Write {
     std::vector<core::Value> values;
 };
 
-enum WriteFlags : uint32_t { write_expect = 1u, write_unique = 2u };
+enum WriteFlags : uint32_t {
+    write_expect = 1u,
+    write_unique = 2u,
+    write_unique_in_asset = 4u,
+    write_unique_name = 8u
+};
 
 struct Table {
     std::string asset;
@@ -30,6 +35,8 @@ struct Compiled {
     std::vector<uint8_t> bytes;
     uint32_t offset{};
 };
+
+core::Error check(const Table&);
 
 core::Result<Compiled> append(const Table&, std::span<const Write>, std::string_view id);
 

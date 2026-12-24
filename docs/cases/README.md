@@ -18,5 +18,7 @@ mine. Copy the files, change the numbers, and you have a start for your own.
 - [A gift when a save loads](save-loaded.md): the script waits for the game to do something, asks it a
   question and calls one of its functions.
 - [A new Miracle](new-miracle.md): JSON for the Miracle, its name and its text, Lua for what it does.
+- [A First Request](first-request.md): a small quest. An NPC asks for something, the save remembers it, and
+  there is a reward.
 
 New here? Do [your first mod](../getting-started.md) before.

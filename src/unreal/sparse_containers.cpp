@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <iterator>
-#include <vector>
 
 namespace infinifusion::unreal {
 using namespace platform;
@@ -66,7 +65,8 @@ bool sparse_header_valid(const SparseContainerHeader& header) {
     return allocated_count == header.num_slots - header.num_free_indices;
 }
 
-std::optional<TableRows> table_rows(const ReflectionBindings& bindings, const void* table) {
+std::optional<TableRows> table_rows(const ReflectionBindings& bindings, const void* table,
+                                    std::vector<Name>* order) {
     struct Pair {
         Name name;
         void* row;
@@ -86,9 +86,14 @@ std::optional<TableRows> table_rows(const ReflectionBindings& bindings, const vo
         return std::nullopt;
     TableRows rows;
     rows.reserve(slots - static_cast<std::size_t>(map->num_free_indices));
+    if (order)
+        order->assign(slots, {});
     for (std::size_t i = 0; i < slots; ++i)
-        if (flags[i / 32] >> (i & 31) & 1u)
+        if (flags[i / 32] >> (i & 31) & 1u) {
             rows.emplace(pairs[i].name, pairs[i].row);
+            if (order)
+                (*order)[i] = pairs[i].name;
+        }
     return rows;
 }
 

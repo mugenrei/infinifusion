@@ -5,6 +5,7 @@
 #include "core/table_patch.hpp"
 #include "formats/id_spaces.hpp"
 #include "infinifusion/api.h"
+#include "host/callbacks.hpp"
 #include "host/game_services.hpp"
 #include "host/capture_service.hpp"
 #include <functional>
@@ -27,16 +28,6 @@ struct PublicationSupport {
     bool tbcr_update{}, tbcr_append{}, table{}, message{};
 };
 
-class CallbackFrame {
-public:
-    virtual ~CallbackFrame() = default;
-    virtual core::Result<core::Value> get(std::string_view name) const = 0;
-
-    virtual core::Result<core::Value> check(std::string_view name, const core::Value& value,
-                                            const core::Value* earlier) const = 0;
-    virtual core::Error set(std::string_view name, const core::Value& value) = 0;
-};
-
 class Host {
 public:
     Host();
@@ -51,7 +42,7 @@ public:
 
     void executor_tick(
         std::chrono::steady_clock::time_point deadline = (std::chrono::steady_clock::time_point::max)(),
-        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now());
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(), double seconds = 0);
 
     bool executor_definitions();
 
@@ -91,6 +82,10 @@ public:
 
     void set_id_ledger(formats::ids::Ledger ledger);
     std::optional<formats::ids::Ledger> changed_id_ledger();
+
+    std::vector<uint64_t> absent_ids(std::string_view space);
+
+    void set_asset_held(std::function<bool(const std::string& asset)> held);
     void table_observed(std::string_view asset, const IF_TableState& state);
     void tbcr_observed(std::string_view asset, const IF_TbcrState& state);
 

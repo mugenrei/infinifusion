@@ -90,6 +90,7 @@ enum class ScalarKind : std::uint8_t {
 struct EnumEntry {
     std::string name;
     std::int64_t value = 0;
+    std::string authored{};
 };
 
 struct FieldType {

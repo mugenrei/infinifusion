@@ -32,7 +32,8 @@ struct ObjectHeader {
 };
 static_assert(sizeof(ObjectHeader) == 0x28 && offsetof(ObjectHeader, outer) == 0x20);
 
-constexpr unreal::ReflectionLayout reflection_layout(const unreal::PropertyHeaderLayout& property) {
+constexpr unreal::ReflectionLayout reflection_layout(const unreal::PropertyHeaderLayout& property,
+                                                     std::ptrdiff_t class_interfaces) {
     return {.property = property,
             .fields = {0x40, 0x50, 0x20, 0x28},
             .object_flags = offsetof(ObjectHeader, flags),
@@ -42,6 +43,7 @@ constexpr unreal::ReflectionLayout reflection_layout(const unreal::PropertyHeade
             .ufield_next = 0x28,
             .structure_size = 0x58,
             .structure_alignment = 0x5c,
+            .structure_script = 0x60,
             .structure_flags = 0xb0,
             .field_class_name = 0,
             .property_inner = 0x78,
@@ -49,6 +51,7 @@ constexpr unreal::ReflectionLayout reflection_layout(const unreal::PropertyHeade
             .bool_byte = 0x79,
             .bool_mask = 0x7b,
             .class_default_object = 0x118,
+            .class_interfaces = class_interfaces,
             .bool_byte_mask = 0x7a,
             .enum_names = 0x40,
             .array_data = 0,

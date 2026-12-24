@@ -28,7 +28,7 @@ void tick(void* engine, float delta_seconds, bool idle) {
     static thread_local bool executing;
     if (certified && !executing) {
         executing = true;
-        execute_api_tick();
+        execute_api_tick(delta_seconds);
         executing = false;
     }
 

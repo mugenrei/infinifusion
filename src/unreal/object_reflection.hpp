@@ -81,10 +81,15 @@ protected:
     std::vector<void*> functions(Observation& out, void* klass);
 
     void* function_named(Observation& out, void* klass, std::string_view name);
+
+    std::string no_function(Observation& out, void* klass, std::string_view shown, std::string_view name);
     void* search_function(Observation& out, void* klass, std::string_view name);
+    void* own_function(Observation& out, void* klass, std::string_view name);
     const PropertyMetadata& metadata(Observation& out, void* property);
     const std::vector<void*>& field_chain(Observation& out, void* structure);
     void certify_field(Observation& out, void* field);
+
+    std::vector<void*> parameters(Observation& out, void* function);
     const std::vector<void*>& fields(Observation& out, void* structure);
     void* field(Observation& out, void* structure, std::string_view name, bool optional = false);
     void* object_field(Observation& out, void* object, std::string_view name, bool optional = false);
@@ -111,6 +116,19 @@ protected:
         void* cooked_type{};
     };
     ComponentTarget component(Observation& out, void* actual_class, std::string_view variable);
+
+    static constexpr std::uint64_t const_flag = 0x2, parameter_flag = 0x80, out_flag = 0x100,
+                                   return_flag = 0x400, reference_flag = 0x8000000;
+
+    static constexpr std::uint64_t plain_flags = 0x200 | 0x1000000000;
+
+    static bool is_input(const PropertyMetadata& info) {
+        return !(info.flags & return_flag) &&
+               (!(info.flags & out_flag) || (info.flags & (reference_flag | const_flag)));
+    }
+    static bool is_output(const PropertyMetadata& info) {
+        return (info.flags & return_flag) || ((info.flags & out_flag) && !(info.flags & const_flag));
+    }
 
     struct KnownFunctions {
         ObjectDiscovery::Resolved klass;

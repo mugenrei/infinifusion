@@ -147,6 +147,7 @@ enum IF_InvokeFlags { IF_INVOKE_EXPECT_IDENTITY = 1u };
 typedef struct IF_InvokeSpec {
     uint32_t size, flags;
     IF_Target target;
+
     IF_String function;
     IF_String arguments;
 

@@ -69,24 +69,48 @@ bool object_path(std::string_view text) {
 bool operation(std::string_view text) {
     return text == "upsert" || text == "remove" || (text.starts_with("clone:") && name(text.substr(6)));
 }
+bool place(std::string_view text) {
+    const auto colon = text.find(':');
+    return colon != text.npos && (text.substr(0, colon) == "before" || text.substr(0, colon) == "after") &&
+           name(text.substr(colon + 1));
+}
+
+std::vector<std::string> lines(std::string_view text) {
+    std::vector<std::string> out;
+    for (std::size_t end; !text.empty(); text.remove_prefix(std::min(text.size(), end + 1))) {
+        end = std::min(text.find('\n'), text.size());
+        out.emplace_back(text.substr(0, end));
+    }
+    return out;
+}
+bool needs(std::string_view text) {
+    const auto all = lines(text);
+    return !all.empty() && std::all_of(all.begin(), all.end(), [](std::string_view line) {
+        return line == "next" || (line.starts_with("row:") && name(line.substr(4)));
+    });
+}
+bool valid(std::string_view property, std::string_view text) {
+    return utf8(text) && (property != "Operation" || operation(text)) &&
+           (property != "Place" || place(text)) && (property != "Needs" || needs(text));
+}
 Result<std::string> property(const PropertyPath& path) {
     auto parsed = PropertyPath::parse(path.string());
     if (!parsed || parsed->segments != path.segments || !utf8(path.string()))
         return make_error(ErrorCode::InvalidArgument, "Malformed table definition property");
-    if (path.segments.size() == 1 && path.segments[0].field == "Operation")
+    if (path.segments.size() == 1 && (path.segments[0].field == "Operation" ||
+                                      path.segments[0].field == "Place" || path.segments[0].field == "Needs"))
         return path.string();
     if (path.segments.size() == 2 &&
         (path.segments[0].field == "Fields" || path.segments[0].field == "ExpectedFields") &&
         path.segments[1].kind == PathSegment::Kind::Field)
         return path.string();
-    return make_error(
-        ErrorCode::PathNotFound,
-        "Table definition requires Operation, Fields.<rootfield> or ExpectedFields.<rootfield>");
+    return make_error(ErrorCode::PathNotFound, "Table definition requires Operation, Place, Needs, "
+                                               "Fields.<rootfield> or ExpectedFields.<rootfield>");
 }
 struct Payload {
     std::string guard, text;
 };
-Result<Payload> payload(std::span<const std::uint8_t> bytes, bool is_operation) {
+Result<Payload> payload(std::span<const std::uint8_t> bytes, std::string_view property) {
     if (bytes.empty())
         return make_error(ErrorCode::NotFound, "Table definition is inactive");
     if (bytes.size() < TablePatchProvider::payload_header_bytes)
@@ -106,9 +130,8 @@ Result<Payload> payload(std::span<const std::uint8_t> bytes, bool is_operation) 
     const auto text_at = guard_at + static_cast<std::size_t>(guard_length);
     Payload result{{bytes.begin() + guard_at, bytes.begin() + text_at},
                    {bytes.begin() + text_at, bytes.end()}};
-    if ((!result.guard.empty() && !object_path(result.guard)) || !utf8(result.text) ||
-        (is_operation && !operation(result.text)))
-        return make_error(ErrorCode::InvalidArgument, "Invalid table definition text or operation");
+    if ((!result.guard.empty() && !object_path(result.guard)) || !valid(property, result.text))
+        return make_error(ErrorCode::InvalidArgument, "Invalid table definition text");
     return result;
 }
 std::string part(std::string_view value) {
@@ -208,8 +231,8 @@ Result<EncodedValue> TablePatchProvider::prepare(const Region& region, const Val
     if (value.kind() != ValueKind::String)
         return make_error(ErrorCode::TypeMismatch, "Table definition requires import text string");
     const auto& text = value.as_string();
-    if (!utf8(text) || (region.canonical_path == "Operation" && !operation(text)))
-        return make_error(ErrorCode::InvalidArgument, "Invalid table definition UTF-8 or operation");
+    if (!valid(region.canonical_path, text))
+        return make_error(ErrorCode::InvalidArgument, "Invalid table definition text");
     const auto guard = std::string_view(region.provider_certificate);
     constexpr auto max_length = std::numeric_limits<std::uint32_t>::max();
     if (text.size() > max_length || guard.size() > max_length)
@@ -238,7 +261,7 @@ Result<EncodedValue> TablePatchProvider::prepare(const Region& region, const Val
 Result<Value> TablePatchProvider::decode(const Region& region, std::span<const std::uint8_t> bytes) {
     if (auto error = validate(region); !error.ok())
         return error;
-    auto text = payload(bytes, region.canonical_path == "Operation");
+    auto text = payload(bytes, region.canonical_path);
     if (!text)
         return text.error();
     return Value::string(std::move(text.value().text));
@@ -253,7 +276,7 @@ Error TablePatchProvider::write(const Region& region, std::span<const std::uint8
     if (auto error = validate(region); !error.ok())
         return error;
     if (!bytes.empty()) {
-        auto checked = payload(bytes, region.canonical_path == "Operation");
+        auto checked = payload(bytes, region.canonical_path);
         if (!checked)
             return checked.error();
     }
@@ -267,7 +290,7 @@ std::vector<TablePatchProvider::Definition> TablePatchProvider::definitions(std:
         const auto& slot = at->second;
         if (slot.storage.empty())
             continue;
-        auto text = payload(slot.storage, slot.property == "Operation");
+        auto text = payload(slot.storage, slot.property);
 
         auto [found, inserted] = rows.try_emplace({path_key(slot.asset), name_key(slot.row)});
         auto& row = found->second;
@@ -280,6 +303,10 @@ std::vector<TablePatchProvider::Definition> TablePatchProvider::definitions(std:
             row.guards.push_back(std::move(text.value().guard));
         if (slot.property == "Operation")
             row.operation = std::move(text.value().text);
+        else if (slot.property == "Place")
+            row.place = std::move(text.value().text);
+        else if (slot.property == "Needs")
+            row.needs = lines(text.value().text);
         else if (slot.property.starts_with("ExpectedFields."))
             row.expected_fields.emplace(slot.property.substr(15), std::move(text.value().text));
         else

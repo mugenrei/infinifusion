@@ -1,4 +1,5 @@
 #include "runtime/shared/engine_services.hpp"
+#include "core/suggest.hpp"
 #include "runtime/shared/code_bytes.hpp"
 #include "unreal/mmi_source_publisher.hpp"
 #include "formats/json.hpp"
@@ -15,7 +16,6 @@ namespace {
 constexpr const char* internationalization = "/Script/Engine.KismetInternationalizationLibrary";
 
 constexpr const char* asset_registry = "/Script/AssetRegistry.AssetRegistryImpl";
-constexpr const char* asset_registry_interface = "/Script/AssetRegistry.AssetRegistry";
 struct BoundaryScope {
     bool& active;
     bool prior;
@@ -28,8 +28,8 @@ EngineServices::EngineServices(host::Host& host, unreal::ReflectionBindings& bin
                                unreal::ValueOperations& values, unreal::EngineAllocator& allocator,
                                unreal::ObjectSerialOperation& serial, unreal::FunctionDispatcher& dispatch,
                                unreal::ManagedValueBridge::Log log)
-    : host_(host), bindings_(bindings), values_(values), allocator_(allocator), publication_(host, log),
-      discovery_(bindings), targets_(bindings, discovery_),
+    : host_(host), bindings_(bindings), values_(values), allocator_(allocator), serial_(serial),
+      publication_(host, log), discovery_(bindings), targets_(bindings, discovery_),
       libraries_(bindings, discovery_, values, allocator, dispatch, log),
       objects_(std::make_shared<unreal::ObjectPropertyProvider>(bindings, targets_, serial, values, allocator,
                                                                 libraries_, log)),
@@ -42,6 +42,10 @@ EngineServices::EngineServices(host::Host& host, unreal::ReflectionBindings& bin
       mmi_(std::make_unique<unreal::MmiSourcePublisher>(bindings, allocator, serial, publication_)),
       hooks_(host, bindings, discovery_, values, allocator, libraries_, log) {
     discovery_.set_lookup([this](const std::string& path) { return find_object(path); });
+    discovery_.set_loader([this](const std::string& path) -> core::Result<void*> {
+        const auto name = game::asset_class(path);
+        return name.empty() ? nullptr : libraries_.load(name);
+    });
     auto error = host_.add_provider(objects_);
     if (!error.ok())
         throw std::runtime_error(error.message);
@@ -64,8 +68,45 @@ EngineServices::EngineServices(host::Host& host, unreal::ReflectionBindings& bin
         }));
     if (!error.ok())
         throw std::runtime_error(error.message);
+    const auto find = [this](const std::string& path) {
+        return libraries_.find(path);
+    };
+    const auto ask = [this](void* object, std::string_view function, std::span<const std::int64_t> inputs,
+                            std::span<const std::string_view> fields) {
+        return libraries_.ask(object, function, inputs, fields);
+    };
+    const auto path = [this](void* object) {
+        return unreal::object_path(bindings_, object);
+    };
+    error = host_.add_provider(std::make_shared<game::UnitProvider>(
+        game::UnitProvider::Game{find, [this] { return libraries_.world(); }, ask, path}));
+    if (!error.ok())
+        throw std::runtime_error(error.message);
+    error = host_.add_provider(std::make_shared<unreal::MaterialProvider>(unreal::MaterialProvider::Engine{
+        find, ask, [this](const std::string& name) { return libraries_.name(name); },
+        [this](std::int64_t bits) { return libraries_.name(bits); },
+        [this](void* object, std::string_view list, std::string_view field) {
+            return libraries_.names(object, list, field);
+        },
+        [this](void* object) { return identity(object); },
+        [this](void* object, const core::TargetIdentity& kept) {
+            const auto registry = bindings_.registry();
+            const unreal::ObjectDiscovery::Resolved seen{object,
+                                                         static_cast<std::int32_t>(kept.object_index)};
+            if (!registry)
+                return false;
+            const auto live = discovery_.recertify(seen, *registry);
+            return live && static_cast<std::uint64_t>(live->serial) == kept.object_serial;
+        },
+        path}));
+    if (!error.ok())
+        throw std::runtime_error(error.message);
     mmi_->on_published([this](std::string_view asset, std::span<const std::uint32_t> records) {
         published_records(asset, records);
+    });
+    host_.set_asset_held([this](const std::string& asset) {
+
+        return clients_admitted() && bindings_.on_game_thread() && bool(discovery_.find(asset));
     });
     publication_.set_language_source([this] { return current_language(); });
     host_.set_capture_service(
@@ -73,13 +114,39 @@ EngineServices::EngineServices(host::Host& host, unreal::ReflectionBindings& bin
 }
 EngineServices::~EngineServices() = default;
 
+core::Result<core::TargetIdentity> EngineServices::identity(void* object) {
+    auto found = discovery_.certify(object);
+    if (found && !found->serial) {
+        const auto given = serial_faulted_.contains(object)
+                               ? unreal::SerialAdmission{}
+                               : unreal::certify_owned_object_serial(bindings_, serial_, object);
+        if (given.uncertain)
+            serial_faulted_.insert(object);
+        if (!given.admitted)
+            return core::make_error(core::ErrorCode::LifetimeUnverifiable,
+                                    "the engine gave an object no serial");
+        objects_->begin_pass();
+        found = discovery_.certify(object, true);
+    }
+    if (!found)
+        return found.error();
+    return core::TargetIdentity{1, static_cast<std::uint64_t>(found->index),
+                                static_cast<std::uint64_t>(found->serial), 0};
+}
+
 core::Result<void*> EngineServices::find_object(const std::string& path) {
     const auto member = path.find(':');
     const auto library = path.substr(0, member);
-    const auto classes = game::library_classes(library);
+    const bool engine = library.starts_with("unreal.");
+    const auto classes = engine ? std::vector<std::string>{std::string(unreal::library_class(library))}
+                                : game::library_classes(library);
     if (classes.empty())
         return libraries_.find(path);
+    if (classes[0].starts_with("/Game/"))
+        return libraries_.find(classes[0] + (member == std::string::npos ? "" : path.substr(member)));
     for (const auto& name : classes) {
+        if (name.empty())
+            break;
         const auto found = libraries_.find(name);
         if (!found || (found.value() && member == std::string::npos))
             return found;
@@ -89,10 +156,20 @@ core::Result<void*> EngineServices::find_object(const std::string& path) {
         if (!function || function.value())
             return function;
         return core::make_error(core::ErrorCode::PathNotFound,
-                                library + " has no function " + path.substr(member + 1));
+                                libraries_.no_function(found.value(), library, path.substr(member + 1)));
     }
+    std::vector<std::string> names(game::libraries_by_rule.begin(), game::libraries_by_rule.end());
+    if (engine)
+        names.clear();
+    const auto add = [&](const auto& named) {
+        for (const auto& [name, klass] : named)
+            names.emplace_back(name);
+    };
+    engine ? add(unreal::named_libraries) : add(game::named_libraries);
     return core::make_error(core::ErrorCode::PathNotFound,
-                            library + " is not one of the game's function libraries");
+                            library + " is not one of " + (engine ? "Unreal's" : "the game's") +
+                                " function libraries" +
+                                core::known_names(library.substr(library.find('.') + 1), names));
 }
 #ifdef INFINIFUSION_DEVELOPMENT
 
@@ -172,7 +249,7 @@ void EngineServices::register_localized_packages() {
     }
     host::FunctionCall call;
     call.target = {"unreal.object", asset_registry, "defaults", {}};
-    call.function = std::string(asset_registry_interface) + ".ScanPathsSynchronous";
+    call.function = "ScanPathsSynchronous";
     call.arguments = "{\"InPaths\":[" + paths + "],\"bForceRescan\":false}";
     const auto outcome = game_->invoke(call, now + std::chrono::milliseconds(50));
     if (!outcome.error.ok() && !outcome.dispatched && ++localized_waits_ < 60) {
@@ -402,10 +479,8 @@ public:
         : unit_(unit), demon_(demon), limits_(limits) {}
     core::Result<core::Value> get(std::string_view name) const override {
         if (name == "unit")
-            return core::Value::string(unit_ == game::StatItemLimit::Unit::Nahobino ? "nahobino" : "demon");
-        if (name == "demon")
-            return unit_ == game::StatItemLimit::Unit::Demon ? core::Value::signed_integer(demon_)
-                                                             : core::Value::json("null");
+            return unit_ == game::StatItemLimit::Unit::Nahobino ? core::Value::string("E_PLAYER_NAHOBINO")
+                                                                : core::Value::signed_integer(demon_);
         if (const auto* limit = field(name))
             return core::Value::signed_integer(*limit);
         return core::make_error(core::ErrorCode::NotFound, unknown(name));
@@ -444,7 +519,7 @@ private:
         return name == "hp_limit" ? &limits_.hp : name == "mp_limit" ? &limits_.mp : nullptr;
     }
     static std::string unknown(std::string_view name) {
-        return "smtvv.stat_item_limit has no " + std::string(name) + " (unit, demon, hp_limit, mp_limit)";
+        return "smtvv.stat_item_limit has no " + std::string(name) + " (unit, hp_limit, mp_limit)";
     }
 };
 }
@@ -546,7 +621,7 @@ void EngineServices::drain_loaded_objects() {
     }
 }
 void EngineServices::tick(std::chrono::steady_clock::time_point deadline,
-                          std::chrono::steady_clock::time_point started) {
+                          std::chrono::steady_clock::time_point started, float seconds) {
     const platform::ReadScope pass(platform::ReadScope::Kind::Pass);
     std::array<std::uint64_t, PhaseCount> phase_us{};
     auto mark = started;
@@ -591,7 +666,7 @@ void EngineServices::tick(std::chrono::steady_clock::time_point deadline,
 #ifdef INFINIFUSION_DEVELOPMENT
             const ObjectPassTiming timing(*this, "tick");
 #endif
-            host_.executor_tick(deadline, started);
+            host_.executor_tick(deadline, started, seconds);
         }
         phase(Executor);
     }
@@ -639,7 +714,7 @@ void EngineServices::object_loaded(void* object) {
         return;
     loaded_targets_[path] = true;
     discovery_.loaded(object);
-    hooks_.object_loaded();
+    hooks_.object_loaded(path);
     drain_loaded_objects();
 }
 void EngineServices::before_component_copy(void* actor, void* source) {

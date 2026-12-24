@@ -25,11 +25,13 @@ This is a whole file of a mod. It renames Pixie:
 - [Make a first mod](getting-started.md)
   Two small files, and a name in the game is different.
 - [Follow a guide](cases/README.md)
-  Whole mods, step by step: a bigger demon, stronger skills, a new demon, a new Miracle.
+  Whole mods, step by step: a bigger demon, stronger skills, a new demon, a new Miracle, a small quest.
 - [Find where something lives](concepts/asset-types.md)
   Which kind of asset holds it, and which service changes it.
 - [Look up an ID](ids/README.md)
-  Demons, skills, items, races and more, with a filter and copy on click.
+  Demons, skills, items, quests, maps, flags and more, with a filter and copy on click.
+- [Look up a function](game/README.md)
+  What the game's 2,433 functions do, take and give, and the rules of its battles, fusions and level-ups.
 - [Write a script](lua/first-script.md)
   Lua that reads the game, changes what it decides and calls its functions.
 - [Move an older mod over](from-1x.md)
@@ -42,8 +44,8 @@ Something doesn't work? [Start with the log](troubleshooting.md).
 ## Good to know
 
 - It works with the Steam version, build 17140961, and with version 1.0.3 on a Switch with
-  Atmosphere. I haven't tested any other version. On the console I have only started this
-  version and loaded a save so far.
+  Atmosphere. I haven't tested any other version. On the console test mods and the
+  [example quest](cases/first-request.md) worked; a battle, a fusion and a long session are not checked yet.
 - It is one `winmm.dll` on Steam. It needs no UE4SS and no other loader.
 - It never writes your save files. What you do in the game with a mod is saved like anything else:
   a demon you fused, an item you got.

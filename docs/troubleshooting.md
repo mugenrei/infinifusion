@@ -1,7 +1,7 @@
 # When things go wrong
 
 The log knows. On Steam it is `infinifusion.log` next to `winmm.dll`, and `infinifusion.previous.log` is
-the run before. On the Switch it is in `sd:/infinifusion/logs/`. Close the game, open the log and search
+the run before. On the Switch both are in `sd:/infinifusion/`. Close the game, open the log and search
 for your mod's `id`.
 
 Each mod starts with one line. These two are fine:

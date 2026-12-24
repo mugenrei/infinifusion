@@ -128,6 +128,11 @@ inline std::string last_message(const IF_Api* api) {
     return text;
 }
 
+inline std::string message_of(const IF_Api* api, const IF_Status& status) {
+    auto text = last_message(api);
+    return text.empty() ? status.message : text;
+}
+
 class Error : public std::runtime_error {
 public:
     Error(uint32_t code, const std::string& reason) : std::runtime_error(reason), code_(code) {}
@@ -417,7 +422,7 @@ inline std::string refusal(const IF_Api* api, IF_Owner owner, IF_Request request
         status.operation_count)
         return {};
     return (status.definition ? "definition " + std::to_string(status.definition) + ": " : std::string{}) +
-           status.message;
+           message_of(api, status);
 }
 
 struct ReadValue {
@@ -519,9 +524,15 @@ public:
                 Write&& write) {
         IF_Status summary{};
         summary.size = sizeof(summary);
-        if (api.status(owner, request, IF_STATUS_SUMMARY, &summary) != IF_OK)
+        if (api.status(owner, request, IF_STATUS_SUMMARY, &summary) != IF_OK || !summary.observed)
             return;
-        auto line = std::string(what) + " " + outcome(summary) + " pending=" + std::to_string(summary.pending_count) +
+        if (request != request_)
+            change_ = 0;
+        request_ = request;
+
+        auto line = std::string(what) + " " +
+                    outcome(summary, summary.operation_count ? "" : message_of(&api, summary)) +
+                    " pending=" + std::to_string(summary.pending_count) +
                     " rejected=" + std::to_string(summary.rejected_count);
 
         if (line == summary_ && summary.change == change_)
@@ -532,21 +543,26 @@ public:
             write(level(summary), std::string_view(line));
         }
         outcomes_.resize(summary.operation_count);
+        std::string before;
         for (uint32_t i = 0; i < summary.operation_count; ++i) {
             IF_Status operation{};
             operation.size = sizeof(operation);
             if (api.status(owner, request, i, &operation) != IF_OK)
                 continue;
-            const auto said = outcome(operation);
+            const auto said = outcome(operation, message_of(&api, operation));
             const auto seen = std::hash<std::string>{}(said);
-            if (outcomes_[i] == seen)
-                continue;
+
+            const bool told = outcomes_[i] == seen || (!outcomes_[i] && said == outcome(summary, {}));
             outcomes_[i] = seen;
+            if (told)
+                continue;
             auto text = std::string(name(operation.definition));
             if (operation.path[0])
                 text += std::string(operation.path) + ": ";
             text += said;
-            write(level(operation), std::string_view(text));
+            if (text != before)
+                write(level(operation), std::string_view(text));
+            before = std::move(text);
         }
     }
 
@@ -554,12 +570,13 @@ private:
     static uint32_t level(const IF_Status& status) {
         return status.error && status.state != IF_WAITING_TARGET && status.state != IF_WAITING_RUNTIME ? 2u : 1u;
     }
-    static std::string outcome(const IF_Status& status) {
-        return "state=" + std::string(state_name(status.state)) + " error=" + std::string(error_name(status.error)) +
-               (status.message[0] ? " " : "") + status.message;
+    static std::string outcome(const IF_Status& status, const std::string& message) {
+        return "state=" + std::string(state_name(status.state)) +
+               " error=" + std::string(error_name(status.error)) + (message.empty() ? "" : " ") + message;
     }
     std::string summary_;
     std::vector<std::size_t> outcomes_;
+    IF_Request request_{};
     uint32_t change_{};
 };
 
@@ -658,7 +675,7 @@ public:
         auto json = "{\"state\":" + Value(state_name(status.state)).json() + ",\"changes\":[";
         const auto count = status.operation_count;
         for (uint32_t i = 0; i < count && api_->status(owner_, request, i, &status) == IF_OK; ++i) {
-            const auto message = last_message(api_);
+            const auto message = message_of(api_, status);
             json += (i ? ",{\"path\":" : "{\"path\":") + Value(status.path).json();
             json += ",\"state\":" + Value(state_name(status.state)).json();
             if (status.error)
@@ -671,30 +688,12 @@ public:
     }
 
     void report() {
-        for (auto it = entries_.begin(); it != entries_.end();) {
-            auto& entry = it->second;
-            IF_Status status{};
-            status.size = sizeof(status);
-            if (api_->status(owner_, entry.request, IF_STATUS_SUMMARY, &status) != IF_OK) {
-                ++it;
-                continue;
-            }
-            const bool refused =
-                status.observed && !status.operation_count &&
-                (status.state == IF_REJECTED || status.state == IF_CANCELLED || status.state == IF_FAULTED);
-            if (refused && !entry.admitted && !entry.removed)
-                throw Error(status.error, entry.label + ": " + status.message);
-            entry.admitted |= status.observed && !refused;
-            entry.log.update(
-                *api_, owner_, entry.request, entry.label,
-                [&](uint32_t definition) { return entry.label + (definition ? ": " : ": removal "); },
-                [&](uint32_t level, std::string_view line) { api_->log(owner_, level, text(line)); });
-            if (entry.removed && status.settled) {
-                (void)api_->release(owner_, entry.request);
+        for (auto it = entries_.begin(); it != entries_.end();)
+            if (report(it->second)) {
+                (void)api_->release(owner_, it->second.request);
                 it = entries_.erase(it);
             } else
                 ++it;
-        }
     }
 
 private:
@@ -707,9 +706,26 @@ private:
             if (request)
                 (void)api->release(owner, request);
             request = next;
-            log = {};
         }
     };
+
+    bool report(Entry& entry) {
+        IF_Status status{};
+        status.size = sizeof(status);
+        if (api_->status(owner_, entry.request, IF_STATUS_SUMMARY, &status) != IF_OK)
+            return false;
+        const bool refused =
+            status.observed && !status.operation_count &&
+            (status.state == IF_REJECTED || status.state == IF_CANCELLED || status.state == IF_FAULTED);
+        if (refused && !entry.admitted && !entry.removed)
+            throw Error(status.error, entry.label + ": " + message_of(api_, status));
+        entry.admitted |= status.observed && !refused;
+        entry.log.update(
+            *api_, owner_, entry.request, entry.label,
+            [&](uint32_t definition) { return entry.label + (definition ? ": " : ": removal "); },
+            [&](uint32_t level, std::string_view line) { api_->log(owner_, level, text(line)); });
+        return entry.removed && status.settled;
+    }
     static std::string set_of(uint64_t number) { return "definition:" + std::to_string(number); }
     const Entry& at(uint64_t number) const {
         const auto found = entries_.find(number);
@@ -723,6 +739,8 @@ private:
             throw Error(IF_NOT_FINITE, "the description holds a number that is not finite");
         if (description.size() > UINT32_MAX)
             throw Error(IF_LIMIT_EXCEEDED, "the description is larger than 4 GiB");
+        if (entry.request)
+            (void)report(entry);
         const auto set = set_of(number);
         const IF_Definition definition{sizeof(definition), 0, text(entry.service), text(description)};
         const IF_DefinitionSet input{sizeof(input), 1, text(set), 0, static_cast<int64_t>(number),
@@ -818,9 +836,14 @@ public:
         return paths;
     }
 
-    Value console_variable_get(std::string_view name) const {
-        return read("unreal.console_variable", name, "Value");
+    Value console_variable_get(std::string_view name) const { return read("unreal.console_variable", name); }
+
+    Value material_get(std::string_view actor, std::string_view parameter = {}) const {
+        return read("unreal.material", actor, "Value", parameter);
     }
+
+    Value unit_get(std::string_view player) const { return read("smtvv.unit", player); }
+    Value unit_get(int nkm_index) const { return unit_get(std::to_string(nkm_index)); }
 
 private:
     static Error named(std::string_view what, const Error& error) {
@@ -833,11 +856,14 @@ private:
             throw named(what, error);
         }
     }
-    Value read(std::string_view service, std::string_view path, std::string_view property) const {
-        const IF_Target target{text(service), text(path), {}, {}};
-        return asked(std::string(path) + ", " + std::string(property), [&](IF_Request* request) {
-            return api_->context_read(handle_, &target, text(property), request);
-        });
+    Value read(std::string_view service, std::string_view path, std::string_view property = "Value",
+               std::string_view row = {}) const {
+        const IF_Target target{text(service), text(path), text(row), {}};
+        const auto part = !row.empty() ? row : property == "Value" ? row : property;
+        return asked(std::string(path) + (part.empty() ? "" : ", ") + std::string(part),
+                     [&](IF_Request* request) {
+                         return api_->context_read(handle_, &target, text(property), request);
+                     });
     }
     Value invoke(std::string_view what, std::string_view object, std::string_view function,
                  const Value& inputs) const {

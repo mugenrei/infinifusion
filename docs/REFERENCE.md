@@ -99,7 +99,7 @@ mod.define("unreal.data_table",
                  {"set", sdk::object({{"Camera_FOV", 95}})}}));
 ```
 
-Whole mods, step by step, are in the [guides](http://mugenrei.com/infinifusion/#/cases/README).
+Whole mods, step by step, are in the [guides](cases/README.md).
 
 ## Definition services
 
@@ -111,9 +111,13 @@ disabled or removed, or when a new version no longer defines it.
 | [`unreal.object`](#unrealobject) | Properties of an object, a class's defaults or a Blueprint component template |
 | [`unreal.data_table`](#unrealdata_table) | Rows of a `DataTable` |
 | [`unreal.console_variable`](#unrealconsole_variable) | The engine's and the game's console variables, such as `r.BloomQuality` |
+| [`unreal.material`](#unrealmaterial) | Parameters of the materials a character or another actor shows |
 | [`smtvv.script_message`](#smtvvscript_message) | Entries of a script message asset (game text) |
 | [`smtvv.tbcr`](#smtvvtbcr) | Records of the game's TBCR binary tables |
 | [`smtvv.unit_cap`](#smtvvunit_cap) | The HP and MP cap of party units |
+| [`smtvv.event_script`](#smtvvevent_script) | What NPCs and scenes say and do |
+| [`smtvv.mission_data`](#smtvvmission_data) | A quest of your own, in the log like the game's |
+| [`smtvv.event_flag`](#smtvvevent_flag) | A flag of your own, which the save keeps |
 
 ### unreal.object
 
@@ -154,6 +158,7 @@ Details: [OBJECT-SERVICES.md](OBJECT-SERVICES.md).
 | `expect` | no | Values the row must hold as the game loads it. If the row is missing or holds something else, the row is left as the game has it. |
 | `from` | no | Another row, copied as loaded; then `set` applies. |
 | `remove` | no | `true` removes the row. Takes no `from` or `set`. |
+| `before` or `after` | no | The row this one goes beside, for tables whose order counts. Works for a new row and moves one that is there. |
 
 Without `remove` or `from`, the row is changed if it exists and added, from the
 struct's default values, if it does not. Use `expect` to change only a row that
@@ -197,6 +202,69 @@ mod.define("unreal.console_variable", sdk::object({{"name", "r.BloomQuality"}, {
 `unreal.console_variable.get("r.BloomQuality")` reads one in a Lua callback, and
 `call.console_variable_get("r.BloomQuality")` in a native one; a name that does not exist reads 0.
 
+### unreal.material
+
+```lua
+local glow, time = nil, 0
+infinifusion.tick.on(function(frame) -- A red shine at his edges that swells and fades.
+    local hero = smtvv.unit.get("E_PLAYER_NAHOBINO")
+    if not hero.actor then return end
+    time = time + frame.seconds
+    local look = { object = hero.actor, persistent = true,
+                   set = { LightFresnel_Effect = 2 + 2 * math.sin(time), LightFresnel_Color = { R = 1, G = 0, B = 0 } } }
+    if glow then glow:replace(look) else glow = unreal.material(look) end
+end)
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `object` | yes | The path of an actor in the world, such as a unit's `actor`. |
+| `set` | yes | Parameter names, in any case, each with a number or a colour `{R, G, B, A}`. Of a colour, what you leave out stays as the material has it. |
+| `persistent` | no | `true`: if the game changes the parameter, or gives the actor other materials, set it again. Default `false`: a change by the game is reported as `Drifted` and left alone. |
+| `restore` | no | Default `true`: when the definition goes, each material gets back what the game gave it last. `false` leaves the value in place. |
+
+- **Every material that has the parameter gets it**, in all the actor's meshes. The game's own effects
+  go on, because the values go to the dynamic materials the actor already uses; a slot without one
+  gets one of its own, so other actors with the same material do not change.
+- **A name no material has is refused**, and the message lists the ones they have.
+- **To animate**, `replace` the description each frame, as above. The log tells an outcome once, not each frame.
+- **An actor lives as long as its map.** Ask for its path each time, as above. While there is no such actor the
+  definition waits.
+- What the actor shows is looked at ten times a second.
+- Not there yet: one mesh or one slot of an actor, textures, another material in a slot, and a material's asset for everyone who uses it.
+
+```cpp
+mod.define("unreal.material", sdk::object({{"object", actor}, {"persistent", true},
+                                           {"set", sdk::object({{"LightFresnel_Effect", 3}})}}));
+```
+
+A JSON file takes the same description, for an actor that has the same path every time its map loads.
+
+`unreal.material.get(object)` answers in a callback with what the actor's materials hold now, whoever set it, and
+`unreal.material.get(object, name)` with one parameter:
+
+```lua
+local seen
+infinifusion.tick.on(function()
+    local hero = smtvv.unit.get("E_PLAYER_NAHOBINO")
+    if seen or not hero.actor then return end
+    seen = true
+    infinifusion.log("glow", unreal.material.get(hero.actor, "LightFresnel_Effect"))
+    for _, each in ipairs(unreal.material.get(hero.actor)) do
+        infinifusion.log(each.mesh, each.slot, each.material, each.set)
+    end
+end)
+```
+
+- Each material of the list has `mesh`, the path of the mesh, `slot`, its place in it from 0, `material`, its own path, and
+  `set`, all its parameters with their values as a description takes them. This is the way to see what a character's
+  materials can do.
+- Asked for one name, the answer is what the first material in that list that has it holds, a number or a colour
+  `{R, G, B, A}`. A name no material has, or an actor that is not there, is an error.
+- Reading changes nothing the actor shows. One name takes 0.02 ms on a PC, so a script can ask each frame; the whole
+  list takes 4.5 ms for the Nahobino, whose eleven materials have 2,075 values.
+- In native code: `call.material_get(actor, "LightFresnel_Effect")` and `call.material_get(actor)`.
+
 ### smtvv.script_message
 
 ```json
@@ -207,7 +275,7 @@ mod.define("unreal.console_variable", sdk::object({{"name", "r.BloomQuality"}, {
 ```
 
 The fields are those of `unreal.data_table`, with `label` (the entry's
-`MessageLabel`) in place of `row` and no `row_struct`. Details:
+`MessageLabel`) in place of `row`, and no `row_struct`, `before` or `after`. Details:
 [TEXT-SERVICES.md](TEXT-SERVICES.md).
 
 ### smtvv.tbcr
@@ -221,7 +289,7 @@ The fields are those of `unreal.data_table`, with `label` (the entry's
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `asset` | yes | The `MMIAsset`, or a table name: `nkm_base`, `skill_data`, `devil_ui_graphics`, `unite`, `god_parameter_data`. |
+| `asset` | yes | The `MMIAsset`, or a table name: `nkm_base`, `skill_data`, `battle_calc`, `talk_base`, `devil_ui_graphics`, `unite`, `god_parameter_data`, `mission`, `event_flag`. |
 | `table` | yes | The table's name (`base`, `special_fusion`, ...) or its position in the asset. |
 | `entry` | one of the two | An existing record, by position, or `{"$id": "<label>"}`. |
 | `id` | one of the two | A new record appended to the table: your name for it, unique in the mod. |
@@ -250,6 +318,62 @@ A cap that depends on the game (a learned Miracle, a skill) is logic: a
 `smtvv.unit_cap` callback in Lua or native code. Details:
 [UNIT-CAP-SERVICES.md](UNIT-CAP-SERVICES.md).
 
+### smtvv.event_script
+
+```lua
+smtvv.event_script {
+    asset = "/Game/Blueprints/Event/Script/esNPC_m061/esNPC_m061_07a",
+    messages = "/Game/Blueprints/Gamedata/BinTable/Event/EventMessage/npc_m061",
+    before = "NewRow_0",
+    commands = {
+        { command = "MESSAGE", speaker = 45, text = "Do you like flowers?" },
+        { command = "SELECT", choices = { { text = "Yes" }, { text = "No", to = "NewRow_0" } } },
+        { command = "ITEM_ADD2", item = 1 },
+    },
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `asset` | yes | The script table. |
+| `messages` | for `text` | The script message asset its lines come from. |
+| `before` or `after` | no | The row of the table the commands go beside. Default: the end. |
+| `commands` | yes | The commands in order, each with its name in `command`, its own fields and, if a `to` leads there, a `label`. |
+
+The commands and their fields: [EVENT-SERVICES.md](EVENT-SERVICES.md).
+
+### smtvv.mission_data
+
+```json
+{ "smtvv.mission_data": [ { "name": "my_mod_flowers", "title": "Flowers for Pixie", "client": 59,
+                            "items": [ { "item": 4, "count": 2 } ], "macca": 300 } ] }
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | Your name for the quest. Scripts use it, and its flags begin with it. |
+| `title` | yes | The quest's name in the log. |
+| `client`, `description`, `help` | no | Its other texts. `client` may be a demon's number. |
+| `items` | no | What it asks for: one to four, each with `item` and `count`. |
+| `rewards`, `macca`, `exp` | no | What it pays: one to four items, Macca, experience. |
+| `level`, `map` | no | The recommended level; the map where it is reported. |
+
+The commands `MISSION_ENTRY` and `MISSION_REPORT` of an event script start and complete it. Details:
+[EVENT-SERVICES.md](EVENT-SERVICES.md#smtvvmission_data).
+
+### smtvv.event_flag
+
+```json
+{ "smtvv.event_flag": [ { "name": "my_mod_greeted" } ] }
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | The flag's name, up to 31 plain characters, new to the game and to other mods. |
+
+The game's scripts and `smtvv.event_flag.CheckEventFlag(name)` then know it. Details:
+[EVENT-SERVICES.md](EVENT-SERVICES.md#smtvvevent_flag).
+
 ## Names
 
 Field names inside `set` and `expect` are the engine's and the game's own:
@@ -266,10 +390,12 @@ takes the forms a person writes:
 - **Case.** Field and row names are Unreal names: `camera_fov` is `Camera_FOV`.
   Two spellings of one field are the same field for ownership and conflicts.
 - **An enum value with or without its prefix**: `E_SKILL_HIT_STAMP_TYPE_SLASH` or
-  `E_SKILL_HIT_STAMP_TYPE::E_SKILL_HIT_STAMP_TYPE_SLASH`. In data tables and
-  messages the game also takes a Blueprint enum's display name and the value's
-  number, as Unreal's own import does. `unreal.object` does not take display
-  names yet; write the enumerator name (`NewEnumerator3`) there.
+  `E_SKILL_HIT_STAMP_TYPE::E_SKILL_HIT_STAMP_TYPE_SLASH`, or its number. An enum
+  made in Unreal's editor calls its values `NewEnumerator0`, `NewEnumerator1`,
+  ... and keeps the names its author typed beside them: `E_NAHOBINO` is
+  `NewEnumerator4` of `E_PLAYER_MANAGER_TYPE`. Either works everywhere, and
+  what a mod reads has the author's name. If two values share one, both keep
+  the name Unreal gave them.
 - **An asset by its package path**: `/Game/X/Y` means `/Game/X/Y.Y` in `asset`
   and `row_struct`. `unreal.object` takes the exact object path, since an
   object inside a package (a class, a component template, a default object) has
@@ -371,27 +497,28 @@ of her own and her demon record points at it:
 ```
 
 - A label must be used at least once where its entry is created, or the mod is
-  left out ("is only referred to; nothing in this mod creates it").
+  left out ("is only referred to; nothing in this mod creates it"). In Lua the definition
+  that creates it comes before the ones that refer to it; the order of JSON files does not matter.
 - `{"$id": "demon", "prefer": 1003}` where the entry is created asks for that
   number if it is free; if not, another free one is used.
 - The number is one the base game leaves free and no other mod holds, within the
   field's real range. For `talk_type` and `special_fusion_order` it is the lowest,
   and depends on which mods were there first.
-- A save keeps demon IDs, so a `demon_id` is chosen from the mod's id and the
+- A save keeps demon IDs, quests and flags, so a `demon_id`, a `mission_id` or an `event_flag` is chosen from the mod's id and the
   label: another installation gives the same number, whatever was installed first.
   The exception is a number another mod already holds there; then the next free
-  one is used, and a save moved between the two shows the wrong demon. Renaming
+  one is used, and a save moved between the two shows the wrong demon, quest or flag. Renaming
   the mod's id or the label also changes the number for new installations.
 - The numbers are kept in `infinifusion-ids.json` beside `infinifusion.ini` (Switch:
   `sd:/infinifusion/infinifusion-ids.json`), for that mod and label, even after
-  the mod is removed. Keep that file. If it cannot be read, it is moved aside as
+  the mod is removed. Native plugins share it. Keep that file. If it cannot be read, it is moved aside as
   `infinifusion-ids.json.corrupt` and the log says so.
-- `$id` works where the table below has a space: data table `row` names, TBCR
-  `entry` and TBCR field values; not in message labels or in data table or message
-  fields.
+- `$id` works in data table `row` names and as the value of a row's field, in TBCR
+  `entry` and as the value of a TBCR field; not in message labels or fields, nor inside a
+  struct or list of a row.
 - When the game loads the asset, a created entry is checked again: the row must
   still have no message asset, the demon record must still be the unused
-  placeholder, a recipe's order must not be in the loaded table. If not, that
+  placeholder, a recipe's order and a flag's name and number must not be in the loaded table. If not, that
   entry alone is refused and the log says why.
 - An explicit number still works. If two mods add the same entry by number, the
   log names both and suggests `$id`.
@@ -400,6 +527,8 @@ of her own and her demon record points at it:
 | --- | --- | --- | --- |
 | `talk_type` | `DevilMsgTable` row name | NKM `talk_type`, `replacement_talk_type`; `GardenDevilSpeechTypeMsgTable` row | 4, 17, 18, 20, 21, 23-31, 96 |
 | `special_fusion_order` | `unite` `special_fusion` `sort_id` of a new record | - | 62-65535 |
+| `event_flag` | `smtvv.event_flag`, which needs no `$id`: the flag's name is the label | fields that take a flag's number, such as a Miracle's `premise_event_flag` | 1702-4095 |
+| `mission_id` | `smtvv.mission_data`, which needs no `$id`: the quest's name is the label | the `mission` of an event script's `MISSION_ENTRY` and `MISSION_REPORT`; `required_missions` of a quest's record | 118, 149, 158, 168, 182, 195, 199, 207, 213, 215-217, 220, 223 |
 | `demon_id` | `nkm_base` `base` `entry` | NKM `id`, `description_demon_id`, `enemy` entry; `devil_ui_graphics` entry; fusion `ingredients`, `result_id` | 265 unused placeholders, such as 1003-1100 |
 
 A new talk type gives the demon its own fusion and level-up lines only. The Demon
@@ -408,7 +537,7 @@ base demon with its own talk type does; set it to a shared tone (6, Ijin, or 10,
 Lady) or the Demon Haunt shows "No message to display".
 
 Miracles have no `$id` space: the game finds a Miracle by its record position, so
-a new Miracle's `id` is its position ([New Miracles](TBCR-SERVICES.md#new-miracles)).
+a new Miracle's `id` is its position ([New Miracles](assets/miracles/GodParameterDataTable.md#new-miracles)).
 
 ## Ownership and conflicts
 
@@ -434,7 +563,8 @@ and the game shows it.
 
 - A data table, message or TBCR definition is written into the asset each time
   the game loads it, before the game reads it. An asset already loaded keeps its
-  content until it loads again; some load only at start-up and need a restart.
+  content until it loads again; some load only at start-up and need a restart. The
+  log names the assets of a new definition that the game loaded before it.
   The language of text is chosen each time the asset loads.
 - An `unreal.object` definition is written once the object exists. A class
   default or component template change affects objects created afterwards.
@@ -444,11 +574,17 @@ and the game shows it.
   values (unless `restore` is false); it does not rebuild data the game already
   built.
 
-With `HotReload`, saving a mod's JSON file or `mod.json` reloads it once two
-reads in a row see the same content. Editing `main.lua` needs a restart. A new
-mod folder can start while the game runs. A changed mod that is refused keeps its
-previous version. A change of `id`, `name`, `priority` or of having `main.lua`
-restarts the mod; any other change redefines it.
+With `HotReload`, saving any of a mod's files applies it while the game runs, once
+two reads in a row see the same content. A new mod folder starts the same way.
+
+- A changed JSON file is defined again. One that is refused changes nothing: the
+  mod keeps its previous version.
+- A changed `main.lua` runs again from the top, as a new start of the mod: its
+  callbacks end, what it defined is withdrawn and restored, its variables are
+  gone. One that is not Lua changes nothing; one that stops with an error leaves
+  the mod out until the next save. What the old script *did* (a function of the
+  game it called) stays done.
+- A change of `id`, `name` or `priority` starts the mod again too.
 
 ## Settings
 
@@ -486,9 +622,9 @@ DebugMode=false
 
 ## The log
 
-Windows: `infinifusion.log` beside `winmm.dll`, and `infinifusion.previous.log`
-for the run before. Switch: `sd:/infinifusion/logs`. Each line starts with the
-time and a level. A line from a mod or a plugin has the level `API`, then the id
+`infinifusion.log`, and `infinifusion.previous.log` for the run before: on Windows beside
+`winmm.dll`, on the Switch in `sd:/infinifusion`. Each line starts with the
+time (on the Switch the seconds since its first line) and a level. A line from a mod or a plugin has the level `API`, then the id
 of whoever wrote it, and `error:` after it for an error (times left out here):
 
 ```text
@@ -519,7 +655,7 @@ it does not hold), its changes turn `Rejected` with the reason, and the rest of 
 asset is published. They stay so until the asset loads again and takes them:
 
 ```text
-[API] example.typo: fov.json: unreal.data_table[0]: set.Camera_FOVV: state=Rejected error=ExpectationFailed row NewRow_ refused: field 'Camera_FOVV' was not found in ...
+[API] example.typo: fov.json: unreal.data_table[0]: set.Camera_FOVV: state=Rejected error=ExpectationFailed row NewRow_ refused: PlayerCameraInitParam: there is no Camera_FOVV (did you mean Camera_FOV?)
 ```
 
 A value the game does not let the framework put back, when a mod stops or no
@@ -556,7 +692,7 @@ end)
 ### Definitions
 
 Each definition service is a function of its namespace: `unreal.object`,
-`unreal.data_table`, `unreal.console_variable`, `smtvv.script_message`, `smtvv.tbcr`,
+`unreal.data_table`, `unreal.console_variable`, `unreal.material`, `smtvv.script_message`, `smtvv.tbcr`,
 `smtvv.unit_cap`. It takes the description, defines it at once and returns a handle:
 
 ```lua
@@ -584,7 +720,9 @@ for _, change in ipairs(changes) do     -- path "set.Camera_FOV", state, and err
 end
 ```
 
-`Applied` and `AlreadyEffective` both mean the game has the value; `Shadowed` that another mod won.
+`Applied` and `AlreadyEffective` both mean the game has the value, for a table, message or TBCR
+definition [from the next load of its asset](#when-a-change-reaches-the-game); `Shadowed` that
+another mod won.
 When the game changes a value after the mod, the definition is `Drifted` and leaves it alone, also
 after a `replace`. A mod that wants its value back every time defines it with `persistent = true`.
 
@@ -594,7 +732,7 @@ after a `replace`. A mod that wants its value back every time defines it with `p
 
 | You write | Your function runs | Its argument has |
 | --- | --- | --- |
-| `infinifusion.tick.on(fn)` | Once per frame, while the game is ready | nothing |
+| `infinifusion.tick.on(fn)` | Once per frame, while the game is ready | `seconds`, how long the frame is |
 | `smtvv.party_data.UpdateNkmParam.on("post", fn)` | After each call of that function of [the game's libraries](#the-games-function-libraries); with `"pre"`, before it | The call's parameters by name, `self` (the object it runs on) and, after the call, `ReturnValue` |
 | `unreal.class("/Game/Path/Asset.Asset_C").Function.on("pre", fn)` | The same, for a function of any class | the same |
 | `smtvv.unit_cap.on(fn)` | Each time the game finalizes a party unit's stats | [the unit's caps](UNIT-CAP-SERVICES.md#callbacks) |
@@ -619,29 +757,35 @@ learning:remove() -- No later runs.
   next time.
 - **Order.** Mods run in ascending priority and each sees what the ones before it set, so the
   mod with the highest priority has the last word.
+- **Time.** Add up a tick's `seconds` for anything that moves, so it runs as fast at 30 frames a
+  second as at 60. It goes on while the game is paused; `unreal.gameplay_statics.GetWorldDeltaSeconds()`
+  does not.
 - The argument is good only while your function runs. Keep what you read from it, not the
   argument.
+- A name that does not exist is an error that says what there is: every name where they are few, else
+  the nearest, `smtvv.item_data has no function ItemGett (did you mean ItemGet or ItemGetNum?)`.
 - A function that does not exist is not an error at `on`, because the game may not have loaded it yet.
   The mod's log says so in the first frame: `error: cannot watch smtvv.party_data.UpdateParty:
   smtvv.party_data has no function UpdateParty`, or `will watch ... once it loads`. Which calls a
   hook sees is under [function hooks](#function-hooks).
-- The game waits for your function. The log names one that takes more than 8 ms in a frame.
+- The game waits for your function. When one takes more than 8 ms in a frame the mod's log says so,
+  `slow: callback at infinifusion.tick held the game for 30 ms in one frame`, at most once in ten seconds.
 
 ### Calling the game
 
 Inside a callback a mod can ask the game and act on it, and has the answer at once:
 
 ```lua
-local vectors = unreal.class("/Script/Engine.KismetMathLibrary")
 infinifusion.tick.on(function()
     local level = smtvv.party_data.GetPlayerLevel("E_PLAYER_NAHOBINO")
-    local x, y, z = vectors.BreakVector({ X = 1, Y = 2, Z = 3 })
+    local eased = unreal.math.FInterpTo(0, 10, 0.1, 2)
 end)
 ```
 
 | You write | What it does |
 | --- | --- |
 | `smtvv.<library>.<Function>(...)` | Calls a function of one of [the game's libraries](#the-games-function-libraries) |
+| `unreal.<library>.<Function>(...)` | Calls a function of one of [Unreal's libraries](#unreals-function-libraries) |
 | `unreal.class(path).<Function>(...)` | Calls a static function of any class |
 | `unreal.object.call(path, "Function", ...)` | Calls a function of a live object |
 | `unreal.object.get(path, "Property")` | Reads a property; `"Font.Size"` and `"EscapeKeys[0]"` reach into structs and lists |
@@ -662,17 +806,21 @@ end)
   component a Blueprint adds is `/Game/.../Dev225.Dev225_C:CharaParam_GEN_VARIABLE`.
 - **`find` is slow.** It looks at every loaded object, about 20 ms on a PC: call it once and
   keep the paths, not every frame. For the actors of the world being played,
-  `unreal.class("/Script/Engine.GameplayStatics").GetAllActorsOfClass(class)` takes 0.4 ms. A class
+  `unreal.gameplay_statics.GetAllActorsOfClass(class)` takes 0.4 ms. A class
   from an asset that is not loaded has no objects; a native class that does not exist is an error.
+- **A class from an asset is loaded by the call** if the game does not have it: `smtvv.shop` far from
+  the shop, or `unreal.class("/Game/Path/Asset.Asset_C")`. That takes some milliseconds, once, until the
+  game cleans up. `on` waits until the game itself loads it.
 - A call costs 0.01 to 0.02 ms on a PC and 0.2 to 0.5 ms on the Switch. A frame has 16 ms for everything, so ask once and keep
   the answer for the frame when a callback runs many times in one.
 - Outside a callback these are an error: the game can only be asked on its own thread.
 
 #### The game's function libraries
 
-The game's own functions are in its `BPL_*` libraries: `BPL_PartyData`, `BPL_ItemData`,
-`BPL_EventFlag`, 118 of them. `smtvv.<library>` names one, in the snake case of the other
-`smtvv` names: `smtvv.party_data` is `/Script/Project.BPL_PartyData`.
+The game's own functions are in 183 libraries: `BPL_PartyData`, `BPL_ItemData`,
+`BPL_EventFlag` and so on. `smtvv.<library>` names one, in the snake case of the other
+`smtvv` names and without `BPL_`: `smtvv.party_data` is `/Script/Project.BPL_PartyData`,
+`smtvv.camp` is the Blueprint `BPL_Camp`.
 
 ```lua
 smtvv.party_data.UpdateNkmParam.on("post", function(call)
@@ -680,8 +828,68 @@ smtvv.party_data.UpdateNkmParam.on("post", function(call)
 end)
 ```
 
-The functions keep the game's names. A library that is a Blueprint (`/Game/...`) goes by its
-class path, with `unreal.class`.
+What each of them does, takes and gives is in [the game's functions](game/README.md); an editor
+shows it while you write with [the completion files](https://github.com/mugenrei/infinifusion/blob/master/plugins/lua-completion/README.md).
+
+The functions keep the game's names. 131 of the libraries are always there. The other 52 are
+Blueprints: the game keeps one only while something needs it, and a call loads it if need be. The
+libraries of the game's debug menus have no name here; `unreal.class(path)` takes their class path.
+
+#### Unreal's function libraries
+
+Unreal's own libraries, and those of its plugins in the game, have names under `unreal`: the class's
+name in snake case without `Kismet`, `Blueprint`, `Function` and `Library`. `unreal.math` is
+`/Script/Engine.KismetMathLibrary`, `unreal.gameplay_statics` is `/Script/Engine.GameplayStatics`.
+All 61 are always there.
+
+```lua
+infinifusion.tick.on(function()
+    local player = unreal.gameplay_statics.GetPlayerPawn(0)
+    if player then infinifusion.log(unreal.object.call(player, "K2_GetActorLocation")) end
+end)
+```
+
+[Unreal in this game](game/engine/README.md) has the list and says what the functions do.
+
+- The functions of the libraries for lists, maps and sets (`Array_Add`, `Map_Find`, ...) take a value of
+  any type, and only a Blueprint can tell them which: a call is refused. So are
+  `SetStructurePropertyByName` and `SetCollisionProfileNameProperty` of `unreal.system` and
+  `GetDataTableRowFromName` of `unreal.data_table_library`. A script has its own tables, and
+  `unreal.object` sets a property.
+- A function that waits, such as `Delay` or `LoadStreamLevel`, starts and returns at once: a script goes on
+  without waiting. Give `{}` as its `LatentInfo`, and count time with `infinifusion.tick.on`.
+
+#### A unit of the party
+
+`smtvv.unit.get(who)` answers with a unit as it is now, on the map and in battle. `who` is a player,
+`"E_PLAYER_NAHOBINO"`, `"E_PLAYER_BOY"` or `"E_PLAYER_AOGAMI"`, or a demon by its `NkmIndex`, the
+number the functions of `smtvv.party_data` take.
+
+```lua
+infinifusion.tick.on(function()
+    local hero = smtvv.unit.get("E_PLAYER_NAHOBINO")
+    if hero.in_battle and hero.hp < hero.max_hp / 4 then infinifusion.log("in danger") end
+end)
+```
+
+```cpp
+mod.on("infinifusion.tick", [&](sdk::Context& game) {
+    const auto hero = game.unit_get("E_PLAYER_NAHOBINO");
+    if (hero["in_battle"].as<bool>() && hero["hp"].as<int>() < hero["max_hp"].as<int>() / 4)
+        mod.log("in danger");
+});
+```
+
+| Field | What it is |
+| --- | --- |
+| `hp`, `max_hp`, `mp`, `max_mp` | The numbers of now. While a battle runs they are the battle's: `smtvv.party_data` keeps the ones from before it until it ends. |
+| `in_battle` | Whether the unit fights in the battle that runs. A demon that waits in the stock, or fell and went back there, does not; of the players only the Nahobino ever does. |
+| `actor` | The path of the actor that shows the unit, for `unreal.object`: a fighter's in battle, the player's own on the map. `nil` when none does. |
+
+The answer is `nil` for a number without a demon, and an error for any other name. **Enemies are not there yet**:
+their numbers come from the battle's own objects ([battle](game/classes.md#battle)). It is only read:
+to change a unit, call the game's functions. One question takes 0.02 ms on a PC and about 0.5 ms on the
+Switch, so a script can ask each frame; ask once in it.
 
 ### infinifusion
 
@@ -743,6 +951,9 @@ extern "C" IF_EXPORT uint32_t IF_CALL Infinifusion_PluginEntry(const IF_Api* api
 | `unreal.object.get(path, "HP")`, `.call(path, "Fn", 1)` | `call.object_get(path, "HP")`, `call.object_call(path, "Fn", 1)` |
 | `unreal.object.find { class = "/Script/X.Y" }` | `call.object_find({.class_path = "/Script/X.Y"})` |
 | `unreal.console_variable.get(name)` | `call.console_variable_get(name)` |
+| `unreal.material.get(actor, name)`, `unreal.material.get(actor)` | `call.material_get(actor, name)`, `call.material_get(actor)` |
+| `smtvv.unit.get("E_PLAYER_NAHOBINO")`, `smtvv.unit.get(17)` | `call.unit_get("E_PLAYER_NAHOBINO")`, `call.unit_get(17)` |
+| `frame.seconds` in a tick | `call["seconds"]` |
 | `infinifusion.supports(name)`, `infinifusion.log(...)` | `mod.supports(name)`, `mod.log(text)` |
 
 - **Values** are `sdk::Value`: a `bool`, number, text, `sdk::object({{"name", value}})`,
@@ -849,7 +1060,7 @@ Values are the ones [above](#values), as JSON where they are not a bool, a numbe
 | `read`, `copy_read` | Read one value once; `IF_Target` names it (`provider` `unreal.object` or `unreal.inspection`, `object_path`, `row` empty, `defaults` or `component:<name>`, `class_guard`). |
 | `resume` | Accept a value the game changed, so a definition that reported drift applies again. |
 | `object_search` | One page of loaded objects by path text and class, as JSON. A native class that does not exist is an error; a class from an asset that is not loaded has no objects. |
-| `invoke` | Call a reflected game function once, with [values](#values) as JSON. |
+| `invoke` | Call a reflected game function once, with [values](#values) as JSON. A class from an asset is loaded if it is not there. |
 | `table_state`, `tbcr_state` | The latest publication of a data table, message asset or TBCR asset. |
 | `callback_register`, `callback_unregister`, `context_*` | [Game-thread callbacks](#game-thread-callbacks). |
 | `capabilities` | The services this host offers, each with whether it is ready ([below](#capabilities)). |
@@ -867,7 +1078,7 @@ context's values, reads and calls are `context_get`, `context_set`, `context_rea
 
 | Point | Target | Called |
 | --- | --- | --- |
-| `infinifusion.tick` | none | Once per frame, after the frame's queued work, while the game is ready |
+| `infinifusion.tick` | none | Once per frame, after the frame's queued work, while the game is ready; `seconds` is how long the frame is |
 | `unreal.function.pre` | a function path | Before each game-thread call of that function ([function hooks](#function-hooks)) |
 | `unreal.function.post` | a function path | After each game-thread call, with its outputs |
 | `unreal.data_table`, `smtvv.script_message`, `smtvv.tbcr` | none | In the frame after the framework put that service's definitions into an asset the game loaded, or could not: `asset` is its path, `error` why not all of them went in, or `null` |
@@ -892,8 +1103,9 @@ context's values, reads and calls are `context_get`, `context_set`, `context_rea
   at most once in ten seconds for one callback. The callback stays: what it asked for may
   be there later. Reads and calls it made are not undone.
 - The game waits for callbacks. When all runs of one callback in a frame take
-  longer than 8 ms together, the next frame logs
-  `API PERF-WARN callback=... frame_us=<total> runs=<count>`.
+  longer than 8 ms together, the log says so under the mod, at most once in ten seconds for one
+  callback: `slow: callback at infinifusion.tick held the game for 30 ms in one frame; 330 frames
+  over 8 ms since the last line`.
 
 ### Function hooks
 
@@ -905,12 +1117,15 @@ before the function name works too), or for one of
 Capability `unreal.function.on` says whether hooks work on this build.
 
 - A plugin can register before the game is ready. The hook is installed on the
-  first frame after registration; a function not loaded yet is looked for again
+  first frame after registration, so calls in the same frame pass by unseen; a function not loaded yet is looked for again
   every second (the owner's log says once `will watch <target> once it loads`). A target that
   is not a function, or a function that a native class or library does not have, is an error in the
   owner's log: `cannot watch <target>: <reason>`.
 - A class may name a function it inherits: the callback then runs only for objects of that
   class. A class that has its own version of a function (an override) is hooked by its own path.
+- An event that a native class only names and Blueprints answer, such as `ReceiveTick` of
+  `/Script/Engine.Actor`, has no code in that class and is refused there: name the Blueprint class that
+  answers it, `unreal.class("/Game/...").ReceiveTick`.
 - Mods that name one function in different ways still run in the order of their priority.
 - For a native function the host replaces its `Func` pointer with its own thunk,
   and the script VM's `EX_CallMath` handler with a wrapper. For a Blueprint
@@ -959,9 +1174,12 @@ gives `supported`.
 | `unreal.object` | `unreal.object` definitions |
 | `unreal.data_table` | `unreal.data_table` definitions |
 | `unreal.console_variable` | `unreal.console_variable` definitions and reads |
+| `unreal.material` | `unreal.material` definitions |
 | `smtvv.script_message` | `smtvv.script_message` definitions |
 | `smtvv.tbcr`, `smtvv.tbcr.append` | TBCR record changes and appended records |
+| `smtvv.unit` | `smtvv.unit` reads ([a unit of the party](#a-unit-of-the-party)) |
 | `smtvv.unit_cap` | Unit cap definitions and the `smtvv.unit_cap` callback point |
+| `smtvv.event_flag`, `smtvv.event_script`, `smtvv.mission_data` | Flags, event scripts and quests of a mod |
 | `smtvv.stat_item_limit` | The `smtvv.stat_item_limit` callback point |
 | `unreal.object.get` | `read` of object values |
 | `unreal.inspection` | Read-only class and property queries |

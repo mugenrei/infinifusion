@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <string>
 #ifdef __SWITCH__
 #include <cerrno>
 #include <cstdlib>
@@ -18,5 +19,10 @@ inline std::filesystem::path canonical_path(const std::filesystem::path& path) {
 #else
     return std::filesystem::canonical(path);
 #endif
+}
+
+inline std::string path_text(const std::filesystem::path& path) {
+    const auto text = path.generic_u8string();
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
 }
 }

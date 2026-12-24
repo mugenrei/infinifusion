@@ -135,8 +135,8 @@ void quoted_literal(std::string_view text) {
 }
 
 void literal(std::string_view text, bool native_struct) {
-    if (text.empty())
-        invalid("property import has an empty scalar/native literal");
+    if (text.empty() || (!native_struct && text.front() == '('))
+        invalid("this takes one value, not a list or named fields");
     if (text.front() == '"')
         return quoted_literal(text);
 

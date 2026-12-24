@@ -1,8 +1,5 @@
 #include "host/mod_client.hpp"
 #include "infinifusion/sdk.hpp"
-#include "platform/filesystem.hpp"
-#include <fstream>
-#include <iterator>
 #include <limits>
 
 namespace infinifusion::host {
@@ -26,23 +23,30 @@ void ModClient::log(uint32_t level, std::string_view message) const {
         log_(source(), level, message);
 }
 
-bool ModClient::start(const std::filesystem::path& folder, json_mods::Mod files) {
+std::string ModClient::script_error(const json_mods::Mod& files) {
+    adapters::LuaMod trial;
+    return files.script && !trial.load(*files.script, "@" + files.folder + "/main.lua") ? trial.error()
+                                                                                        : std::string{};
+}
+
+bool ModClient::start(json_mods::Mod files) {
     if (attempted_) {
         error_ = "a mod starts once";
         return false;
     }
     attempted_ = true;
     files_ = std::move(files);
-    const bool started = begin(folder);
+    const bool started = begin();
     if (!started)
         log(2, "left out: " + error());
     else
-        log(1, "started" + (files_.version.empty() ? std::string{} : " (version " + files_.version + ")") + ": " +
-                   std::to_string(files_.definitions.size()) + " JSON definitions" + (files_.lua ? ", main.lua" : ""));
+        log(1, "started" + (files_.version.empty() ? std::string{} : " (version " + files_.version + ")") +
+                   ": " + std::to_string(files_.definitions.size()) + " JSON definitions" +
+                   (files_.script ? ", main.lua" : ""));
     return started;
 }
 
-bool ModClient::begin(const std::filesystem::path& folder) {
+bool ModClient::begin() {
     try {
         if (!files_.error.empty()) {
             error_ = files_.error;
@@ -52,23 +56,8 @@ bool ModClient::begin(const std::filesystem::path& folder) {
             error_ = "mod.json: enabled is false";
             return false;
         }
-        if (files_.lua) {
-            const auto canonical = platform::canonical_path(folder);
-            const auto path = platform::canonical_path(canonical / "main.lua");
-            const auto relative = path.lexically_relative(canonical);
-            if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") {
-                error_ = "main.lua: leads outside the mod folder";
-                return false;
-            }
-            std::ifstream file(path, std::ios::binary);
-            std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-            if (!file || file.bad()) {
-                error_ = "main.lua: cannot be read";
-                return false;
-            }
-            if (!lua_.load(text, "@" + files_.folder + "/main.lua"))
-                return false;
-        }
+        if (files_.script && !lua_.load(*files_.script, "@" + files_.folder + "/main.lua"))
+            return false;
         const IF_OwnerInfo owner{sizeof(IF_OwnerInfo), files_.priority, sdk::text(files_.id),
                                  sdk::text(files_.name), sdk::text(files_.folder)};
         return session_.start(
@@ -79,9 +68,11 @@ bool ModClient::begin(const std::filesystem::path& folder) {
                                error_ = std::move(refused);
                                return IF_INVALID_ARGUMENT;
                            }
-                       return !files_.lua || lua_.initialize(api, token) ? IF_OK : static_cast<uint32_t>(IF_INTERNAL);
+                       return !files_.script || lua_.initialize(api, token)
+                                  ? IF_OK
+                                  : static_cast<uint32_t>(IF_INTERNAL);
                    },
-                   [this](const IF_Api&, IF_Owner) { return !files_.lua || lua_.poll(); }) == IF_OK;
+                   [this](const IF_Api&, IF_Owner) { return !files_.script || lua_.poll(); }) == IF_OK;
     } catch (const std::exception& e) {
         error_ = e.what();
         return false;

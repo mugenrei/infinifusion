@@ -25,7 +25,9 @@ all.
 | --- | --- |
 | `PostChip` | 25 numbers, one for each cell. 0 is a free cell; the others have the demon's height |
 | `ValidArea` | How many cells are used |
-| `VerticalMax`, `HorizontalMax`, `TallMax` | Its largest sizes. `TallMax` is the highest number in `PostChip` |
+| `VerticalMax` | How many cells it takes side by side |
+| `HorizontalMax` | 4 to 9. I don't know what it counts |
+| `TallMax` | The highest number in `PostChip` |
 
 Copy it from a demon of the same size:
 

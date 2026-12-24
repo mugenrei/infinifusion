@@ -60,7 +60,28 @@ constexpr std::array<Site, 6> demon_references{{
 }};
 constexpr std::array<FreeValue, 2> demon_free_entry{{{"name_id", "58"}, {"level", "1"}}};
 
-const std::array<Space, 3> all{{
+constexpr std::string_view event_flags =
+    "/Game/Blueprints/Gamedata/BinTable/Event/EventFlagTable.EventFlagTable";
+constexpr std::array<Range, 1> flag_free{{{1702, 4095}}};
+
+constexpr std::string_view missions = "/Game/Blueprints/Gamedata/BinTable/Mission/MissionTable.MissionTable";
+constexpr std::array<Range, 12> mission_free{{{118, 118},
+                                              {149, 149},
+                                              {158, 158},
+                                              {168, 168},
+                                              {182, 182},
+                                              {195, 195},
+                                              {199, 199},
+                                              {207, 207},
+                                              {213, 213},
+                                              {215, 217},
+                                              {220, 220},
+                                              {223, 223}}};
+constexpr std::array<Site, 1> mission_references{{{Kind::TbcrField, missions, 0, "required_missions"}}};
+constexpr std::array<FreeValue, 3> mission_free_entry{
+    {{"major_type", "0"}, {"conditions.1.type", "0"}, {"entry_flag", "0"}}};
+
+const std::array<Space, 5> all{{
     {"talk_type",
      0,
      111,
@@ -87,6 +108,16 @@ const std::array<Space, 3> all{{
      {Kind::TbcrRecord, nkm, 0, {}},
      demon_references,
      demon_free_entry,
+     true},
+    {"event_flag", 1, 8191, 8192, flag_free, {Kind::TbcrField, event_flags, 5, "id"}, {}, {}, true},
+    {"mission_id",
+     0,
+     223,
+     224,
+     mission_free,
+     {Kind::TbcrRecord, missions, 0, {}},
+     mission_references,
+     mission_free_entry,
      true},
 }};
 

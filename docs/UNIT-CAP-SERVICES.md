@@ -89,7 +89,7 @@ end)
 
 Clear it **after** what changes the answer (`"post"`), before you recalculate
 anything. A whole mod that does this is in the guide
-[A new Miracle](http://mugenrei.com/infinifusion/#/cases/new-miracle).
+[A new Miracle](cases/new-miracle.md).
 
 Callbacks run only when the game finalizes a unit on the game thread, outside
 Infinifusion's own request executor; a call on another thread, or one reached
@@ -147,8 +147,7 @@ one. The frame holds:
 
 | Name | Access | Meaning |
 | --- | --- | --- |
-| `unit` | read | `"nahobino"` or `"demon"` |
-| `demon` | read | The demon's stock index (`NkmIndex`); null for the Nahobino |
+| `unit` | read | Whose limit it is, as `smtvv.unit.get` takes it: `"E_PLAYER_NAHOBINO"`, or a demon's stock index (`NkmIndex`), a number |
 | `hp_limit`, `mp_limit` | read, write | The limit on base + bonus; 999 to start. 0 to 2147483647: the game's compare is signed 32-bit. |
 
 Passive skills and the cap come after this: the finalization multiplies base +

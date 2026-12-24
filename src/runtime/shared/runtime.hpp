@@ -96,8 +96,10 @@ private:
     void log(uint32_t level, std::string_view message);
     std::unique_ptr<EngineServices> engine_;
 
-    void load_ids();
+    void load_ids(const std::filesystem::path& file);
     void save_ids();
+    void hide_absent_quests();
+    std::filesystem::path ids_file_;
     std::optional<formats::ids::Ledger> unsaved_ids_;
     std::chrono::steady_clock::time_point next_ids_save_{};
     std::unique_ptr<host::Mods> mods_;

@@ -56,9 +56,8 @@ picks an existing array element: `m_NkmScale`, `Position.X`, `Slots[2]`.
 
 - Bools, integers, floats and enums are written by the framework: the number's
   size is checked against the property, NaN and infinity are refused. An enum
-  takes its value name with or without the enum prefix, or its number. A
-  Blueprint enum's display name is not taken yet; write the enumerator name
-  (`NewEnumerator3`).
+  takes its value name with or without the enum prefix, the name its author
+  typed in Unreal's editor, or its number ([Names](REFERENCE.md#names)).
 - Everything else (strings, names, text, object references, structs, arrays,
   sets, maps, fixed-size arrays) is a [value](REFERENCE.md#values) that Unreal
   imports and checks with its own reflection.

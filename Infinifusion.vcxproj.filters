@@ -179,6 +179,9 @@
     <ClInclude Include="src\core\result.hpp">
       <Filter>Source Files\Core</Filter>
     </ClInclude>
+    <ClInclude Include="src\core\suggest.hpp">
+      <Filter>Source Files\Core</Filter>
+    </ClInclude>
     <ClInclude Include="src\core\table_patch.hpp">
       <Filter>Source Files\Core</Filter>
     </ClInclude>
@@ -192,6 +195,9 @@
       <Filter>Source Files\Formats</Filter>
     </ClInclude>
     <ClInclude Include="src\formats\json.hpp">
+      <Filter>Source Files\Formats</Filter>
+    </ClInclude>
+    <ClInclude Include="src\formats\message_number.hpp">
       <Filter>Source Files\Formats</Filter>
     </ClInclude>
     <ClInclude Include="src\formats\tbcr.hpp">
@@ -215,10 +221,16 @@
     <ClInclude Include="src\game\stat_items.hpp">
       <Filter>Source Files\Game</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\unit.hpp">
+      <Filter>Source Files\Game</Filter>
+    </ClInclude>
     <ClInclude Include="src\game\unit_cap.hpp">
       <Filter>Source Files\Game</Filter>
     </ClInclude>
     <ClInclude Include="src\host\api_host.hpp">
+      <Filter>Source Files\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="src\host\callbacks.hpp">
       <Filter>Source Files\Host</Filter>
     </ClInclude>
     <ClInclude Include="src\host\capture_service.hpp">
@@ -228,6 +240,12 @@
       <Filter>Source Files\Host</Filter>
     </ClInclude>
     <ClInclude Include="src\host\definitions.hpp">
+      <Filter>Source Files\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="src\host\description.hpp">
+      <Filter>Source Files\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="src\host\event_script.hpp">
       <Filter>Source Files\Host</Filter>
     </ClInclude>
     <ClInclude Include="src\host\game_services.hpp">
@@ -264,6 +282,9 @@
       <Filter>Source Files\Platform</Filter>
     </ClInclude>
     <ClInclude Include="src\runtime\build_profile.hpp">
+      <Filter>Source Files\Runtime</Filter>
+    </ClInclude>
+    <ClInclude Include="src\runtime\log_file.hpp">
       <Filter>Source Files\Runtime</Filter>
     </ClInclude>
     <ClInclude Include="src\runtime\log_queue.hpp">
@@ -353,7 +374,13 @@
     <ClInclude Include="src\unreal\game_services.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
+    <ClInclude Include="src\unreal\library_names.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
     <ClInclude Include="src\unreal\managed_value_bridge.hpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unreal\materials.hpp">
       <Filter>Source Files\Unreal</Filter>
     </ClInclude>
     <ClInclude Include="src\unreal\message_definition_provider.hpp">
@@ -544,6 +571,9 @@
     <ClCompile Include="src\core\provider.cpp">
       <Filter>Source Files\Core</Filter>
     </ClCompile>
+    <ClCompile Include="src\core\suggest.cpp">
+      <Filter>Source Files\Core</Filter>
+    </ClCompile>
     <ClCompile Include="src\core\table_patch.cpp">
       <Filter>Source Files\Core</Filter>
     </ClCompile>
@@ -571,16 +601,25 @@
     <ClCompile Include="src\game\constants.cpp">
       <Filter>Source Files\Game</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\unit.cpp">
+      <Filter>Source Files\Game</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\unit_cap.cpp">
       <Filter>Source Files\Game</Filter>
     </ClCompile>
     <ClCompile Include="src\host\api_host.cpp">
       <Filter>Source Files\Host</Filter>
     </ClCompile>
+    <ClCompile Include="src\host\callbacks.cpp">
+      <Filter>Source Files\Host</Filter>
+    </ClCompile>
     <ClCompile Include="src\host\client_session.cpp">
       <Filter>Source Files\Host</Filter>
     </ClCompile>
     <ClCompile Include="src\host\definitions.cpp">
+      <Filter>Source Files\Host</Filter>
+    </ClCompile>
+    <ClCompile Include="src\host\event_script.cpp">
       <Filter>Source Files\Host</Filter>
     </ClCompile>
     <ClCompile Include="src\host\mod_client.cpp">
@@ -673,6 +712,9 @@
     <ClCompile Include="src\unreal\managed_value_bridge.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
+    <ClCompile Include="src\unreal\materials.cpp">
+      <Filter>Source Files\Unreal</Filter>
+    </ClCompile>
     <ClCompile Include="src\unreal\message_definition_provider.cpp">
       <Filter>Source Files\Unreal</Filter>
     </ClCompile>
@@ -758,6 +800,9 @@
     <None Include="docs\DATATABLE-SERVICES.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\EVENT-SERVICES.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\OBJECT-SERVICES.md">
       <Filter>Documentation</Filter>
     </None>
@@ -779,6 +824,12 @@
     <None Include="docs\_sidebar.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\assets\battle\BattleCalcTable.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\battle\TalkBaseData.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\assets\cameras.md">
       <Filter>Documentation</Filter>
     </None>
@@ -797,13 +848,22 @@
     <None Include="docs\assets\fusion\UniteTable.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\assets\miracles\GodParameterDataTable.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\assets\names-and-profiles.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\assets\quests\MissionTable.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\assets\skills\SkillData.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\cases\README.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\cases\first-request.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\cases\freecam.md">
@@ -872,10 +932,19 @@
     <None Include="docs\ids\elements.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\ids\flags.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\ids\items.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="docs\ids\maps.md">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="docs\ids\miracles.md">
+      <Filter>Documentation</Filter>
+    </None>
+    <None Include="docs\ids\missions.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\ids\races.md">
@@ -894,9 +963,6 @@
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\lua\first-script.md">
-      <Filter>Documentation</Filter>
-    </None>
-    <None Include="docs\lua\functions.md">
       <Filter>Documentation</Filter>
     </None>
     <None Include="docs\lua\game.md">

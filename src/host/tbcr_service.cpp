@@ -49,16 +49,15 @@ core::Result<Selected> select(const Table& input) {
                               : nullptr;
     Selected out{asset ? std::string(asset->path) : input.asset, table, 0, 0};
     if (!exact_asset_path(out.asset_path))
-        return core::make_error(ErrorCode::InvalidArgument,
-                                "asset requires a known alias or fully qualified /Root/.../Package.Object path");
+        return core::make_error(ErrorCode::InvalidArgument, schema::no_asset(input.asset));
     if (!input.alias.empty() && !table)
-        return core::make_error(ErrorCode::CapabilityUnavailable,
-                                "unknown table alias; raw tables require a numeric selector");
+        return core::make_error(ErrorCode::CapabilityUnavailable, schema::no_table(asset, input.alias));
     if (table && input.record_size && input.record_size != table->stride)
         return core::make_error(ErrorCode::GuardMismatch, "record_size differs from schema stride");
     out.stride = table ? table->stride : input.record_size;
     if (!out.stride)
-        return core::make_error(ErrorCode::OutOfRange, "record stride must be positive");
+        return core::make_error(ErrorCode::OutOfRange,
+                                "a table given by its number needs record_size, the bytes of one entry");
     out.index = table ? table->index : input.index;
     return out;
 }
@@ -75,6 +74,10 @@ core::Result<schema::Write> encode(const Table& input, const Selected& selected,
                                : schema::encode_named(*selected.table, write.field, write.values);
 }
 }
+core::Error check(const Table& input) {
+    const auto selected = select(input);
+    return selected ? core::Error{} : selected.error();
+}
 core::Result<Compiled> append(const Table& input, std::span<const Write> writes, std::string_view id) {
     auto selected = select(input);
     if (!selected)
@@ -87,7 +90,7 @@ core::Result<Compiled> append(const Table& input, std::span<const Write> writes,
     encoded_writes.reserve(writes.size());
     std::string unique;
     for (const auto& write : writes) {
-        if (write.flags & ~uint32_t(write_unique))
+        if (write.flags & ~uint32_t(write_unique | write_unique_in_asset | write_unique_name))
             return core::make_error(ErrorCode::InvalidArgument, "invalid write flags for an append");
         auto encoded = encode(input, selected.value(), write);
         if (!encoded)
@@ -96,8 +99,11 @@ core::Result<Compiled> append(const Table& input, std::span<const Write> writes,
                 (write.field.empty() ? "offset " + std::to_string(write.offset) : write.field) + ": " +
                     encoded.error().message);
 
-        if (write.flags & write_unique)
-            unique += "u" + std::to_string(encoded->offset) + "." + std::to_string(encoded->bytes.size());
+        if (write.flags)
+            unique += (write.flags & write_unique_name       ? 'n'
+                       : write.flags & write_unique_in_asset ? 'a'
+                                                             : 'u') +
+                      std::to_string(encoded->offset) + "." + std::to_string(encoded->bytes.size());
         encoded_writes.push_back(std::move(encoded.value()));
     }
     auto record = schema::assemble_record(selected->stride, encoded_writes);

@@ -29,10 +29,11 @@ The record of a new demon:
 | Field | What it does | In the game |
 | --- | --- | --- |
 | `portrait` | Name of the portrait texture, without its folder. Up to 31 plain letters and numbers | `dev059` for Pixie. `0` in an empty slot |
-| `face_id` | Number of the face graphic. I haven't confirmed what it draws | 0 to 499. Most demons use their own ID, and an empty slot has 0 |
+| `face_id` | Whose face it shows in menus: a demon's ID. A script asks with [`GetDevilUIFaceId`](../../game/devil_ui_graphics_data.md#getdeviluifaceid) | 0 to 499. Most demons use their own ID, and an empty slot has 0 |
 | `sort_id` | The demon's place in lists | Its demon ID, always |
 | `name_sort_id` | Its place when a list is sorted by name | 1 to 1201, each once |
 
+- Offsets, for raw writes: `face_id` 0 (i32), `portrait` 4 (32 bytes), `sort_id` 36 and `name_sort_id` 40 (i32). A record has 44 bytes.
 - The textures are in `/Game/Design/UI/CharaIcon/Textures/`. A new one goes into your pak, in the same folder.
 - Variants of a demon use the main demon's portrait and face: all the Ishtar variants (455 to 461) have face 25.
 - My new demons use face 499, the last number of the game. It belongs to an empty slot.

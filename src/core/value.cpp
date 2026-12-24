@@ -1,4 +1,5 @@
 #include "core/value.hpp"
+#include "core/suggest.hpp"
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -209,9 +210,16 @@ Result<EncodedValue> encode_value(const Value& input, const FieldType& type) {
                         }
                     }
                 }
+                if (!count) {
+                    for (const auto& entry : type.enum_entries)
+                        if (entry.authored == symbol.symbol && !symbol.symbol.empty()) {
+                            match = &entry;
+                            ++count;
+                        }
+                }
                 if (!count)
                     return make_error(ErrorCode::UnknownEnumSymbol,
-                                      "\"" + symbol.symbol + "\" is not a value of " + type.enum_type);
+                                      no_enum_value(symbol.symbol, type.enum_type, type.enum_entries));
                 if (count != 1)
                     return make_error(ErrorCode::AmbiguousPath, "Ambiguous enum symbol");
                 number = Value::signed_integer(match->value);

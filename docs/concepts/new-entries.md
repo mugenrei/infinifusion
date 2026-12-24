@@ -46,6 +46,8 @@ It does **not** work in a label, or inside the `set` of a table or a text. A dem
 names, so it [picks a slot by hand](../cases/new-demon.md#pick-a-slot). Miracles have
 [no `$id`](../cases/new-miracle.md#good-to-know) either.
 
+A [flag](../EVENT-SERVICES.md#smtvvevent_flag) needs none of this: you give it a name, and Infinifusion finds the number.
+
 If you want one certain number, but another will do, ask for it: `{ "$id": "demon", "prefer": 1042 }`.
 
 The exact rules: [the reference](../REFERENCE.md#new-entries-id).

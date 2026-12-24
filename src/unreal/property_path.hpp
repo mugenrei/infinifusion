@@ -21,6 +21,8 @@ bool is_script_message_asset(ReflectionBindings&, const void* object);
 
 void* find_field(ReflectionBindings&, const void* struct_type, std::string_view requested);
 
+std::string no_field(ReflectionBindings&, const void* struct_type, std::string_view requested);
+
 void* match_property(ReflectionBindings&, const void* struct_type, std::string_view requested,
                      std::string& error);
 std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings&, void* root_structure, void* root_data,
