@@ -2,7 +2,7 @@
 
 `smtvv.skill_data`, the game's `BPL_SkillData`.
 
-Everything about the game's skills. Numbers 400 to 800 are automatic skills, which work by themselves; all others up to 950 are used. [The list](../ids/skills.md) has their names.
+Everything about the game's skills. Numbers 401 to 800 are automatic skills, which work by themselves; all others up to 950 are used. [Those of mods](../assets/skills/SkillData.md#a-skill-of-your-own) are 2001 to 3071, and automatic from 3072 on. [The list](../ids/skills.md) has their names.
 
 | Function | What it does |
 | --- | --- |
@@ -18,7 +18,7 @@ Everything about the game's skills. Numbers 400 to 800 are automatic skills, whi
 | [`GetSkillHelp`](#getskillhelp) | Gives a skill's explanation in the player's language. |
 | [`GetSkillIconIdBySkillId`](#getskilliconidbyskillid) | Tells which icon a skill has; automatic skills have 12. |
 | [`GetSkillIconPriority`](#getskilliconpriority) | Gives the number lists sort skills by their icon with. |
-| [`GetSkillIdMax`](#getskillidmax) | Tells the highest skill number: 950. |
+| [`GetSkillIdMax`](#getskillidmax) | Tells the highest skill number: 950, or more when a mod added skills. |
 | [`GetSkillInfoMessData`](#getskillinfomessdata) | Gives when and how a skill's message shows in battle. |
 | [`GetSkillInfoMessText`](#getskillinfomesstext) | Gives a message a skill shows in battle, such as "Attack greatly up!". |
 | [`GetSkillName`](#getskillname) | Gives a skill's name in the player's language. |
@@ -347,7 +347,7 @@ In the game: `GetSkillIconPriority(52)` gave `6` on the map and in a battle
 
 ### GetSkillIdMax
 
-Tells the highest skill number: 950.
+Tells the highest skill number: 950, or more when a mod added skills.
 
 ```lua
 smtvv.skill_data.GetSkillIdMax() -> integer

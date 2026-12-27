@@ -20,6 +20,13 @@ static_assert(sizeof(SparseContainerHeader) == 0x38 &&
 bool slot_allocated(const SparseContainerHeader&, std::int32_t index);
 bool sparse_header_valid(const SparseContainerHeader&);
 
+struct ElementLayout {
+    std::size_t second{}, stride{};
+};
+ElementLayout set_layout(std::size_t size, std::size_t alignment);
+ElementLayout map_layout(std::size_t key_size, std::size_t key_alignment, std::size_t value_size,
+                         std::size_t value_alignment);
+
 using TableRows = std::unordered_map<Name, void*, NameHash>;
 std::optional<TableRows> table_rows(const ReflectionBindings&, const void* table,
                                     std::vector<Name>* slots = nullptr);

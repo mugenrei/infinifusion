@@ -12,13 +12,23 @@ For the tables people change most, Infinifusion knows the fields by name:
 | `nkm_base` | `enemy` | Demon ID, as an enemy: stats, EXP, Macca, drops. The same page |
 | `nkm_base` | `enemy_levels`, `godborn` | Level: what an enemy of it is worth. And one record for the enemies of a Godborn game. The same page |
 | `skill_data` | `skills`, `skills_801` | Skill 1-400 and 801-950. [SkillData](../assets/skills/SkillData.md) |
+| `skill_data` | `passives` | Passive skill 401-800. The same page |
 | `skill_data` | `extra_effects` | Special effect, such as Charge: how strong it is. The same page |
 | `devil_ui_graphics` | `devils` | Demon ID: portrait and order in lists. [DevilUIGraphicsTable](../assets/demons/DevilUIGraphicsTable.md) |
 | `unite` | `special_fusion` | Special fusion recipe. [UniteTable](../assets/fusion/UniteTable.md) |
 | `god_parameter_data` | `god_parameters` | Miracle. [GodParameterDataTable](../assets/miracles/GodParameterDataTable.md) |
 | `battle_calc` | `magatsuhi_gauge` | Thing that fills the Magatsuhi gauge. [BattleCalcTable](../assets/battle/BattleCalcTable.md) |
 | `talk_base` | `balance`, `macca`, `when_given` and three more | Rule of negotiation. [TalkBaseData](../assets/battle/TalkBaseData.md) |
+| `mission` | `missions` | Quest. To add one, use [`smtvv.mission_data`](../EVENT-SERVICES.md#smtvvmission_data). [MissionTable](../assets/quests/MissionTable.md) |
+| `encount_data` | `packs`, `battles` | Group of demons on the map, and the battle it starts. [EncountData](../assets/battle/EncountData.md) |
+| `event_encount_data` | `battles` | Battle of the story. [EventEncountData](../assets/battle/EventEncountData.md) |
+| `boss_flag` | `bosses` | Boss: its special rules. [BossFlag](../assets/battle/BossFlag.md) |
+| `item` | `usable`, `skill_items`, `essences`, `key_items` | Item. [ItemTable](../assets/items/ItemTable.md) |
+| `shop` | `items`, `miman_rewards` | Thing in the shop, and what the Miman bring. [ShopTable](../assets/items/ShopTable.md) |
+| `camera_settings` | `map_presets`, `player_presets`, `maps` | Kind of map: its camera. [CameraSettingsTable](../assets/map/CameraSettingsTable.md) |
 | `event_flag` | `script` | Flag. To add one, use [`smtvv.event_flag`](../EVENT-SERVICES.md#smtvvevent_flag) |
+
+There are a few more, on [smtvv.tbcr](../TBCR-SERVICES.md#named-tables).
 
 ## Changing a record
 
@@ -37,10 +47,23 @@ For the tables people change most, Infinifusion knows the fields by name:
 A name with a dot is one name: `stats.magic`, `affinities.fire`, `learned_skills.3.skill`. A field that holds several numbers,
 like `skills`, takes a list, and the places you leave off the end become 0.
 
+## Changing many at once
+
+`entry` can be a list, or `"all"`, and `where` picks by what a record holds. Every skill that costs 10 MP now costs 8:
+
+```json
+{ "smtvv.tbcr": [
+    { "asset": "skill_data", "table": "skills", "entry": "all",
+      "where": { "mp_cost": 10 }, "set": { "mp_cost": 8 } } ] }
+```
+
+In Lua `set` can be a function that works out the new value from the old one. More on
+[many entries at once](../TBCR-SERVICES.md#many-entries-at-once).
+
 ## Adding a record
 
 Give an `id`, a name of your own, and no `entry`. The record goes at the end of the table. It has to write **every** field,
-because there is nothing below it to keep.
+because there is nothing below it to keep, or start `from` another record.
 
 ```json
 { "smtvv.tbcr": [
@@ -48,8 +71,8 @@ because there is nothing below it to keep.
       "set": { "sort_id": { "$id": "recipe" }, "ingredients": [59, 53], "result_id": 56 } } ] }
 ```
 
-That works for recipes and Miracles. A new demon is not a new record: the game already has 1201 of them, and you
-[take over an empty one](../cases/new-demon.md).
+That works for recipes and Miracles. For a new [demon](../cases/new-demon.md) or a new
+[skill](../assets/skills/SkillData.md#a-skill-of-your-own) there is a service that fills all their tables for you.
 
 ## Tables without names
 

@@ -14,7 +14,7 @@ are about how a demon looks, stands and talks there. All are [data tables](../co
 What makes a demon want to talk there, and what the talk gives, is in [the rules of the Demon Haunt](../game/rules/demon-haunt.md).
 
 The rows are named with four digits and the name in Japanese, `0059_ピクシー`. The first three tables have 287 rows and none
-for the free slots, so a new demon needs a new row in each. The free camera there is a Blueprint:
+for the free slots, so a new demon needs a new row in each. [`smtvv.devil_data`](../cases/new-demon.md) makes them for you. The free camera there is a Blueprint:
 [the free camera](../cases/freecam.md).
 
 ## GardenDevilParamTable

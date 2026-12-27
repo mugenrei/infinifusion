@@ -32,7 +32,8 @@ extern "C" IF_EXPORT uint32_t IF_CALL Infinifusion_PluginEntry(const IF_Api* api
 ```
 
 If you know [Lua](lua/game.md), you know the shape: `start` is `main.lua`, `mod.on` is `on`, and `call["argSkillID"]` is
-`call.argSkillID`.
+`call.argSkillID`. Everything a script can do is here too, but `wait`: battles, `mod.after`, `mod.setting`, values in the save, functions for
+other mods.
 
 ## Build and install it
 
@@ -49,4 +50,4 @@ A plugin stays loaded until the game closes, so restart after each build.
 - [Native plugins](REFERENCE.md#native-plugins) in the reference: every call, threads, errors, versions.
 - The headers themselves: `include/infinifusion/sdk.hpp`, and `api.h` for plain C.
 
-A plugin built for 1.x has to be rebuilt: [moving from 1.x](from-1x.md).
+A plugin built for 2.0 works as it is. One built for 1.x has to be rebuilt: [moving from 1.x](from-1x.md).

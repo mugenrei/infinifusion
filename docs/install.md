@@ -17,7 +17,7 @@ Start the game once and close it. `infinifusion.log` is now next to the DLL. If 
 Infinifusion runs.
 
 ```text
-[INFO] Infinifusion 2026.NNNN (Release), plugin API 0x20000
+[INFO] Infinifusion 2026.NNNN (Release), plugin API 0x20002
 ```
 
 ## Switch
@@ -25,8 +25,8 @@ Infinifusion runs.
 You need a console that runs Atmosphere and the game at version 1.0.3 (title ID `010069C01AB82000`).
 
 > [!WARNING]
-> On the console I have run JSON and Lua test mods and the [example quest](cases/first-request.md). A battle, a
-> fusion and a long session are not checked yet.
+> On the console I have checked the map, menus, battles, fusions and the [example quest](cases/first-request.md), always in
+> handheld mode. Docked mode and hours of play are not checked yet.
 
 1. Close the game.
 2. Download the Switch zip from the [releases on GitHub](https://github.com/mugenrei/infinifusion/releases).
@@ -50,11 +50,26 @@ Project\Content\Paks\~mods\Infinifusion\
 
 - Some mods also come with `.pak` files. Put those where the mod's own instructions say.
 - To turn a mod off without deleting it, set `"enabled": false` in its `mod.json`.
+- Some mods need another mod. Without it they stay out, and the log says which one and which version.
 - A mod in the form of a `.dll` is a native plugin. It goes in
   `Project\Binaries\Win64\infinifusion_plugins`. It is a program with full access to your PC, so get it
   from its author. Plugins do not load on the Switch yet.
 - Mods made for Infinifusion 1.0, 1.1 or 1.2 do not load. Get the mod's newer version, or
   [move it over yourself](from-1x.md).
+
+## Choose in your mods
+
+Some mods let you choose: a number, a switch, a difficulty. The choices are in `infinifusion-mods.ini`, next to
+`infinifusion.ini`, with a section for each mod and what every value can be. The file is there after the first start with such a mod.
+
+```ini
+[author.wide-camera]
+; Field of view
+; A whole number from 60 to 120. The mod's own value: 90
+fov = default
+```
+
+Write your value in place of `default` and save. It works while the game runs, and it stays when you update the mod.
 
 ## Update
 
@@ -62,8 +77,8 @@ Copy the new `winmm.dll` over the old one, or the new `subsdk9` and `main.npdm` 
 `infinifusion.ini` from 1.0 or later still works. The settings are listed in the
 [reference](REFERENCE.md#settings).
 
-Keep `infinifusion-ids.json`, the file next to `infinifusion.ini`, if you have one. It holds the
-numbers that mods [asked Infinifusion to pick](concepts/new-entries.md).
+Keep `infinifusion-ids.json` and `infinifusion-mods.ini`, next to `infinifusion.ini`, if you have them. The first holds the
+numbers that mods [asked Infinifusion to pick](concepts/new-entries.md), the second what you chose.
 
 ## Uninstall
 

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
-#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -109,31 +108,6 @@ void Document::update(std::size_t section_index, std::size_t record_index, std::
                          record_offset,
                      bytes.data(), bytes.size());
     }
-}
-
-std::vector<RecordEdit> Document::prepare_updates(std::span<const RecordPatch> patches) const {
-    std::set<std::pair<std::size_t, std::size_t>> selected;
-    std::vector<RecordEdit> edits;
-    edits.reserve(patches.size());
-    for (const auto& patch : patches) {
-        const auto source = record(patch.table, patch.record);
-        if (patch.bytes.size() != source.size() || patch.active_mask.size() != source.size())
-            fail("TBCR: composed update stride mismatch");
-        if (!selected.emplace(patch.table, patch.record).second)
-            fail("TBCR: duplicate composed record update");
-        RecordEdit edit{section(patch.table).data_offset + patch.record * source.size(),
-                        {source.begin(), source.end()},
-                        {source.begin(), source.end()}};
-        for (std::size_t i = 0; i < source.size(); ++i) {
-            if (patch.active_mask[i] != 0 && patch.active_mask[i] != 0xFF)
-                fail("TBCR: invalid composed update mask");
-            if (patch.active_mask[i])
-                edit.after[i] = patch.bytes[i];
-        }
-        if (edit.before != edit.after)
-            edits.push_back(std::move(edit));
-    }
-    return edits;
 }
 
 bool Document::supports_growth() const {

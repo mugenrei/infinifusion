@@ -36,9 +36,10 @@ core::Result<core::Region> ConsoleVariableProvider::bind(const core::ResourceLoc
         return make_error(ErrorCode::InvalidArgument, "a console variable has a name and its Value");
     core::Region region;
     region.identity.epoch = 1;
-    region.storage_key = locator.target;
-    std::transform(region.storage_key.begin(), region.storage_key.end(), region.storage_key.begin(),
+    auto name = locator.target.str();
+    std::transform(name.begin(), name.end(), name.begin(),
                    [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; });
+    region.storage_key = std::move(name);
     region.byte_mask = {0xFF};
     region.type.kind = core::ScalarKind::Float;
     region.type.size = 4;

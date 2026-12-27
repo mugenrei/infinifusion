@@ -252,7 +252,7 @@ void run_impl(HMODULE self_module, DWORD loader_thread, StartupAdmission* admiss
         log_line("WARN", "Native plugins wait for the module loader.");
     const bool mods_started =
         api.start_mods({clients_enabled && settings.mods_enabled, paths.mods_directory, settings.hot_reload,
-                        milliseconds(settings.poll_interval_ms), paths.ids_file});
+                        milliseconds(settings.poll_interval_ms), paths.ids_file, paths.settings_file});
     if (admission && admission->cancelled()) {
         api.host.fault("Startup admission timed out; early asset publication unavailable");
         log_line("ERROR", "Start-up took too long and the game went on without it; the API is stopped.");

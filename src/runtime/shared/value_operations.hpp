@@ -186,7 +186,7 @@ public:
         const auto function = slot<Export>(property, Values::property_export_slot);
 
         return function && source &&
-               Backend::call(function, property, &output, source, source, owner, 1, nullptr);
+               Backend::call(function, property, &output, source, source, owner, 0x801, nullptr);
     }
     bool import_property(void* property, const char16_t* input, void* destination, void* owner,
                          unreal::ImportDiagnostic& diagnostic, const char16_t*& cursor) noexcept override {
@@ -229,6 +229,17 @@ public:
     bool remove_row(void* table, Name key) noexcept override {
         const auto function = table_entry<RemoveRow>(table, false);
         return function && Backend::call(function, table, key);
+    }
+    bool put_entry(void* property, void* map, const void* key, const void* value) noexcept override {
+        using Put = void (*)(void*, void*, const void*, const void*);
+        const auto function = entry<Put>(Values::put_entry_rva, Values::put_entry_bytes);
+        return function && property && map && key && value &&
+               Backend::call(function, map, property, key, value);
+    }
+    bool remove_entry(void* property, void* map, const void* key, bool& removed) noexcept override {
+        auto* function = entry<void*>(Values::remove_entry_rva, Values::remove_entry_bytes);
+        return function && property && map && key &&
+               Backend::remove_entry(removed, function, property, map, key);
     }
 };
 

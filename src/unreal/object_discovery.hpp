@@ -63,13 +63,30 @@ public:
 
     using Lookup = std::function<core::Result<void*>(const std::string& path)>;
 
+    class Arriving {
+    public:
+        explicit Arriving(ObjectDiscovery& discovery)
+            : arriving_(discovery.arriving_), prior_(std::exchange(arriving_, true)) {}
+        ~Arriving() { arriving_ = prior_; }
+        Arriving(const Arriving&) = delete;
+        Arriving& operator=(const Arriving&) = delete;
+
+    private:
+        bool& arriving_;
+        bool prior_;
+    };
+
     explicit ObjectDiscovery(ObjectBindings& bindings) : bindings_(bindings) {}
     void set_lookup(Lookup lookup) { lookup_ = std::move(lookup); }
 
     void set_loader(Lookup loader) { loader_ = std::move(loader); }
+
+    using Namer = std::function<core::Result<std::int64_t>(const std::string& text)>;
+    void set_namer(Namer namer) { namer_ = std::move(namer); }
     core::Result<void*> load(std::string_view path);
 
     bool watch_target(std::string_view target);
+    bool watches() const noexcept { return !targets_.empty(); }
 
     std::string requested_path(void* object);
     std::string loaded(void* object, bool* changed = nullptr);
@@ -100,16 +117,21 @@ private:
                                  const ObjectRegistryView& registry, bool require_serial) const;
     std::optional<ObjectSlot> current_slot(std::int32_t index);
     bool has_target_leaf(const std::optional<ObjectRecord>& record);
+    bool usable(std::uint32_t slot_flags, std::uint32_t object_flags = 0) const noexcept;
 
     ObjectBindings& bindings_;
     Lookup lookup_, loader_;
+    Namer namer_;
     std::unordered_set<std::string, PathHash, PathEqual> targets_, leaf_names_;
+    std::vector<std::string> unnamed_;
+    std::unordered_set<std::int64_t> leaves_;
     std::unordered_set<std::string, PathHash, PathEqual>
         unasked_;
     std::unordered_map<std::string, Resolved, PathHash, PathEqual> known_;
     std::vector<std::string> found_;
 
     std::unordered_map<std::string, void*, PathHash, PathEqual> loading_;
+    bool arriving_{};
 };
 
 }

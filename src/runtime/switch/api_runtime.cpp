@@ -36,11 +36,18 @@ extern "C" {
 #include <utility>
 #include <vector>
 
+extern "C" {
+__attribute__((visibility("hidden"))) extern const std::uint8_t infinifusion_switch_passive_number_code[];
+__attribute__((visibility("hidden"))) extern const std::uint8_t infinifusion_switch_passive_number_code_end[];
+}
+
 namespace infinifusion::runtime::switch_runtime {
 namespace {
 uint64_t configured_base, configured_sdk;
 std::atomic<bool> hooks_ready{};
 std::atomic<bool> unit_cap_ready{};
+std::atomic<bool> hits_ready{};
+std::atomic<bool> saves_ready{};
 std::atomic<bool> script_bodies_ready{};
 std::atomic<bool> native_loader_observer_ready{};
 
@@ -79,25 +86,32 @@ void flush_logs(platform::switch_runtime::FileLog* file = nullptr, bool* failed 
     if (const auto lost = api_logs.take_lost())
         records.push_back(
             log_record("ERROR", "Runtime log out of memory; records lost=" + std::to_string(lost)));
-    for (const auto& record : records) {
-        write_log(record);
-        if (file && file->is_open() && failed && !*failed) {
-            auto result = file->append(record.data(), record.size());
-            if (!result)
-                result = file->append("\n", 1);
-            if (result) {
+    const bool to_file = file && file->is_open() && failed;
+
+    constexpr std::size_t block_size = 64 * 1024;
+    std::string block;
+    const auto write_block = [&] {
+        if (to_file && !*failed && !block.empty())
+            if (const auto result = file->append(block.data(), block.size())) {
                 *failed = true;
                 write_log("SD log write stopped result=" + std::to_string(result));
             }
-        }
+        block.clear();
+    };
+    for (const auto& record : records) {
+        write_log(record);
+        if (!to_file || *failed)
+            continue;
+        block.append(record).push_back('\n');
+        if (block.size() >= block_size)
+            write_block();
     }
-    if (file && file->is_open() && failed && !*failed) {
-        const auto result = file->flush();
-        if (result) {
+    write_block();
+    if (to_file && !*failed && !records.empty())
+        if (const auto result = file->flush()) {
             *failed = true;
             write_log("SD log flush failed result=" + std::to_string(result));
         }
-    }
 }
 
 std::string heap_text(std::string_view where) {
@@ -108,10 +122,13 @@ std::string heap_text(std::string_view where) {
                " bootstrap_peak=" + std::to_string(usage.bootstrap_peak) +
                " bootstrap=" + std::to_string(usage.bootstrap) + " regions=" + std::to_string(usage.regions) +
                " region_bytes=" + std::to_string(usage.region_bytes) +
-               " region_in_use=" + std::to_string(usage.region_bytes - usage.region_free) +
-               (usage.growth_error ? " growth_error=" + std::to_string(usage.growth_error) : std::string());
+               " region_in_use=" + std::to_string(usage.region_bytes - usage.region_free);
     };
-    auto line = "Module heap " + std::string(where) + ": " + text(report.now);
+    auto line = "Module heap " + std::string(where) + ": " + text(report.now) +
+                "; game_used=" + std::to_string(report.game_used) +
+                " game_limit=" + std::to_string(report.game_limit) +
+                " game_left=" + std::to_string(report.game_left) +
+                " game_unused=" + std::to_string(report.game_unused);
     if (report.failures)
         line += "; failures=" + std::to_string(report.failures) + " last_failed_request=" +
                 std::to_string(report.failed_size) + " at_failure " + text(report.failure);
@@ -139,11 +156,39 @@ bool replace_code_site(const game::CodeSite& site, std::span<const std::uint8_t>
         fatal("uncertain game constant code write");
     return patch.installed;
 }
+
+bool hook_passive_numbers() {
+    const auto at = reinterpret_cast<std::uint64_t>(infinifusion_switch_passive_number_code);
+    const auto room = reinterpret_cast<std::uint64_t>(infinifusion_switch_passive_number_code_end) - at;
+    if (!certified(configured_base, build::passive_skill_sites))
+        return false;
+    const auto range =
+        game::code_sites::second_range(build::passive_skill_sites, game::mod_passives, configured_base, at);
+    if (!range || range->code.size() != room) {
+        log("WARN", "Passive skill numbers: " + (range ? "no room for their code" : range.error().message));
+        return false;
+    }
+    static constexpr std::uint8_t empty[4096]{};
+    for (std::size_t done = 0; done < room;) {
+        const auto size = std::min<std::size_t>(room - done, sizeof(empty) - (at + done) % sizeof(empty));
+        const auto patch = platform::switch_runtime::replace_code(at + done, empty, range->code.data() + done,
+                                                                  static_cast<unsigned>(size));
+        if (!patch.alias_unmapped)
+            fatal("uncertain write of the passive skill numbers' code");
+        if (!patch.installed)
+            return false;
+        done += size;
+    }
+    const auto result = game::code_sites::apply(range->edits, replace_code_site);
+    if (!result.changed)
+        log("ERROR", "Passive skill numbers: " + result.message);
+    return result.changed;
+}
 struct ApiRuntime : SharedRuntime {
     explicit ApiRuntime(std::uint64_t base) {
         attach_engine(
             std::make_shared<ObjectAccess>(base, script_bodies_ready.load(std::memory_order_acquire)),
-            make_value_operations(base), make_engine_allocator(base), make_object_serial_operation(base),
+            make_value_operations(base), make_engine_allocator(base), make_object_operations(base),
             make_function_dispatcher(base), [this](std::string_view level, std::string_view message) {
                 if (log_enabled(level, settings.debug_logging))
                     switch_runtime::log(level, message);
@@ -232,19 +277,23 @@ void client_work(void* context) noexcept {
     auto& runtime = *static_cast<ApiRuntime*>(context);
     runtime.guarded("the client worker", [&] {
         runtime.open_log();
-        std::uint64_t regions = 0, in_use = 0;
+        std::uint64_t regions = 0, in_use = 0, highest = 0;
         auto next_heap_line = std::chrono::steady_clock::now();
         for (;;) {
 
-            const auto heap = platform::switch_runtime::heap_report().now;
+            const auto report = platform::switch_runtime::heap_report();
+            const auto& heap = report.now;
             const auto used = heap.region_bytes - heap.region_free;
+            if (const auto game = report.game_used - report.game_unused; game >= highest + 16 * 1024 * 1024) {
+                log_heap("the most so far");
+                highest = game;
+            }
             if (heap.regions != regions) {
                 log_heap(heap.regions > regions ? "grew" : "returned a region");
                 regions = heap.regions;
                 in_use = used;
             } else if (used != in_use && std::chrono::steady_clock::now() >= next_heap_line) {
                 log_heap("now");
-                in_use = used;
                 next_heap_line = std::chrono::steady_clock::now() + std::chrono::minutes(1);
             }
             runtime.poll_clients(manual_reload(runtime));
@@ -287,7 +336,7 @@ void complete_client_startup(ApiRuntime& runtime) noexcept {
                         runtime.start_mods({runtime.settings.api_enabled && runtime.settings.mods_enabled,
                                             runtime.paths.mods_directory, runtime.settings.hot_reload,
                                             std::chrono::milliseconds(runtime.settings.poll_interval_ms),
-                                            runtime.paths.ids_file});
+                                            runtime.paths.ids_file, runtime.paths.settings_file});
                     if (runtime.mods_started)
                         log("INFO", "Mods started at the startup boundary");
                     else
@@ -338,6 +387,12 @@ void set_api_hooks_ready(bool ready) noexcept {
 }
 void set_unit_cap_ready(bool installed) noexcept {
     unit_cap_ready.store(installed, std::memory_order_release);
+}
+void set_hits_ready(bool installed) noexcept {
+    hits_ready.store(installed, std::memory_order_release);
+}
+void set_saves_ready(bool installed) noexcept {
+    saves_ready.store(installed, std::memory_order_release);
 }
 void set_script_bodies_ready(bool installed) noexcept {
     script_bodies_ready.store(installed, std::memory_order_release);
@@ -423,7 +478,20 @@ void start_mounted_runtime(const char* mounted_name) noexcept {
                                              replace_code_site);
         else
             log("WARN", "Unit stat finalization hook unavailable; smtvv.unit_cap is not offered");
+        if (hits_ready.load(std::memory_order_acquire))
+            owned->engine().enable_hits();
+        else
+            log("WARN", "Hit functions unavailable; smtvv.battle.hit is not offered");
+        if (saves_ready.load(std::memory_order_acquire))
+            owned->engine().enable_saves(build::Saves::layout);
+        else
+            log("WARN", "Save functions unavailable; infinifusion.save is not offered");
         owned->engine().enable_capacities(configured_base, build::Capacity::bindings, replace_code_site);
+        if (hook_passive_numbers())
+            owned->engine().enable_passive_numbers();
+        else
+            log("WARN",
+                "The places that tell passive skills by their number are not as expected; mods can add none");
         log("INFO", "Infinifusion " INFINIFUSION_VERSION "; product profile=" + std::string(profile_name) +
                         "; engine target=SMTVV Switch 1.0.3; startup hook certificates attached");
         log_heap("at startup");
@@ -466,6 +534,44 @@ std::optional<game::UnitCapProvider::Caps> unit_caps(bool big_cap, std::span<con
     with_api("a unit's HP and MP cap",
              [&](ApiRuntime& runtime) { caps = runtime.engine().party_caps(big_cap, skills, facts); });
     return caps;
+}
+std::optional<std::uint8_t> hit_lands(void* hit, bool forecast, game::Battle::HitCheck original) noexcept {
+    std::optional<std::uint8_t> answer;
+    with_api("whether a hit lands",
+             [&](ApiRuntime& runtime) { answer = runtime.engine().hit_check(hit, forecast, original); });
+    return answer;
+}
+std::optional<std::int32_t> hp_of_hit(void* hit, bool damage, float critical, float scale, std::uint8_t kind,
+                                      bool reflected, game::Battle::HitHp hp,
+                                      game::Battle::HitMp mp) noexcept {
+    std::optional<std::int32_t> answer;
+    with_api("the HP of a hit", [&](ApiRuntime& runtime) {
+        answer = runtime.engine().hit_hp(hit, damage, critical, scale, kind, reflected, hp, mp);
+    });
+    return answer;
+}
+std::optional<std::int32_t> mp_of_hit(void* hit, bool damage, float critical, float scale, std::uint8_t kind,
+                                      game::Battle::HitMp original) noexcept {
+    std::optional<std::int32_t> answer;
+    with_api("the MP of a hit", [&](ApiRuntime& runtime) {
+        answer = runtime.engine().hit_mp(hit, damage, critical, scale, kind, original);
+    });
+    return answer;
+}
+std::optional<std::int32_t> two_make(std::int32_t demon, std::int32_t other,
+                                     game::DemonPairs::Unite original) noexcept {
+    std::optional<std::int32_t> answer;
+    with_api("what two demons make",
+             [&](ApiRuntime& runtime) { answer = runtime.engine().unite(demon, other, original); });
+    return answer;
+}
+void after_save_body(void* body, void* archive) noexcept {
+    with_api("what mods keep in a save",
+             [&](ApiRuntime& runtime) { runtime.engine().save_file(body, archive); });
+}
+void after_save_state(void* body, bool saving) noexcept {
+    with_api("a game that is saved or loaded",
+             [&](ApiRuntime& runtime) { runtime.engine().save_state(body, saving); });
 }
 void before_tbcr_parser(void* asset) noexcept {
     with_api("a table before the game reads it", [&](ApiRuntime& runtime) {

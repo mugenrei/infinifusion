@@ -9,10 +9,10 @@ A demon's `skills` and `learned_skills` take the ID. A change to the skill itsel
 | IDs | `skill_data` table | Entry | Notes |
 | --- | --- | --- | --- |
 | 1-400 | `skills` | ID - 1 | Active skills and some leftovers. 369 have a name. |
-| 401-800 | `1` (it has no name yet) | ID - 401 | Passive (auto) skills, records of 108 bytes. A script can ask what one does: [`GetSkillAutoEruptData`](../game/skill_data.md#getskillautoeruptdata). 263 have a name. |
+| 401-800 | `passives` | ID - 401 | Passive skills, which work by themselves. A script can ask what one does: [`GetSkillAutoEruptData`](../game/skill_data.md#getskillautoeruptdata). 263 have a name. |
 | 801-950 | `skills_801` | ID - 801 | Enemy and boss skills. 133 have a name. |
 
-`SkillName` and `SkillHelpMess` have 950 entries, so a skill above 950 has no text slot yet. The unused gaps (names the game marks `NOT USED`) are at the bottom.
+A mod can add more: [a skill of your own](../assets/skills/SkillData.md#a-skill-of-your-own) gets a number from 2001 to 3071, a passive one from 3072 to 4095. The unused gaps (names the game marks `NOT USED`) are at the bottom.
 
 ## How to read the columns
 

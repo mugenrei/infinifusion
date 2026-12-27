@@ -56,6 +56,11 @@ element and the target stay right by themselves.
 > This gives every language the English text. For your own language too, write it
 > [per language](../concepts/languages.md).
 
+## A new skill instead
+
+You can also leave the game's skill alone and make one of your own from it, with its own name and number.
+[A skill of your own](../assets/skills/SkillData.md#a-skill-of-your-own) shows how, for passive skills too.
+
 ## Check it
 
 In the log, `TBCR asset=.../SkillData.SkillData ... state=Applied` means the numbers are in. Then use the skill.

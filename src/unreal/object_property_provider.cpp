@@ -1,6 +1,9 @@
 #include "unreal/object_property_provider.hpp"
 
+#include "formats/json.hpp"
+#include "host/values.hpp"
 #include "platform/services.hpp"
+#include "unreal/inherited_values.hpp"
 #include "unreal/property_path.hpp"
 #include "unreal/property_text.hpp"
 #include "unreal/value_reader.hpp"
@@ -34,12 +37,12 @@ bool same_layout(const PropertyMetadata& a, const PropertyMetadata& b) {
 bool same_type(const core::FieldType& a, const core::FieldType& b) {
     if (a.kind != b.kind || a.size != b.size || a.bool_field_mask != b.bool_field_mask ||
         a.bool_true_bits != b.bool_true_bits || a.enum_signed != b.enum_signed ||
-        a.enum_numeric_allowed != b.enum_numeric_allowed || a.enum_type != b.enum_type ||
-        a.enum_entries.size() != b.enum_entries.size())
+        a.enum_numeric_allowed != b.enum_numeric_allowed || a.names().type != b.names().type ||
+        a.names().entries.size() != b.names().entries.size())
         return false;
-    for (std::size_t i = 0; i < a.enum_entries.size(); ++i)
-        if (a.enum_entries[i].name != b.enum_entries[i].name ||
-            a.enum_entries[i].value != b.enum_entries[i].value)
+    for (std::size_t i = 0; i < a.names().entries.size(); ++i)
+        if (a.names().entries[i].name != b.names().entries[i].name ||
+            a.names().entries[i].value != b.names().entries[i].value)
             return false;
     return true;
 }
@@ -65,6 +68,12 @@ core::Result<std::string> unpack(std::span<const std::uint8_t> bytes) {
         return error(Code::InvalidArgument, "invalid copied root payload");
     return std::string(reinterpret_cast<const char*>(bytes.data() + sizeof(size)), size);
 }
+
+const std::vector<std::uint8_t> no_entry(4, 0xFF);
+bool absent(std::span<const std::uint8_t> bytes) {
+    return std::ranges::equal(bytes, no_entry);
+}
+const Value removed = Value::json(R"({"remove":true})");
 }
 
 struct ObjectPropertyProvider::Impl {
@@ -85,6 +94,13 @@ struct ObjectPropertyProvider::Impl {
         void* inner{};
         void* second{};
     };
+
+    struct Entry {
+        core::PropertyPath map, rest;
+        core::PathSegment key;
+        void* property{};
+        std::string map_name;
+    };
     struct Binding {
 
         std::shared_ptr<const ObjectTargets::Selection> selection;
@@ -101,15 +117,18 @@ struct ObjectPropertyProvider::Impl {
         std::vector<std::uintptr_t> trace;
         std::vector<Layout> metadata;
         bool semantic{};
-        std::optional<std::pair<Value, core::EncodedValue>> prepared_root;
+        std::optional<Entry> entry{};
+        void* whole{};
+        std::optional<std::pair<Value, core::EncodedValue>> prepared_root{};
     };
 
     ReflectionBindings& bindings;
     ObjectTargets& targets;
-    ObjectSerialOperation& serial_operation;
+    ObjectOperations& serial_operation;
     ValueOperations& operations;
     EngineLibraries& libraries;
     ManagedValueBridge bridge;
+    InheritedValues inherited;
     std::unordered_map<std::string, Binding> bindings_by_key;
     std::unordered_map<std::string, std::vector<std::string>> aliases;
     std::unordered_map<std::string, std::string> binding_lookup;
@@ -141,19 +160,31 @@ struct ObjectPropertyProvider::Impl {
     std::unordered_set<std::string> quarantined;
     std::unordered_set<void*> serial_quarantined;
 
-    Impl(ReflectionBindings& reflection, ObjectTargets& object_targets, ObjectSerialOperation& serial,
+    std::unordered_map<std::string, std::vector<std::uint8_t>> originals;
+
+    Impl(ReflectionBindings& reflection, ObjectTargets& object_targets, ObjectOperations& serial,
          ValueOperations& values, EngineAllocator& allocator, EngineLibraries& engine_libraries,
          ManagedValueBridge::Log log)
         : bindings(reflection), targets(object_targets), serial_operation(serial), operations(values),
-          libraries(engine_libraries), bridge(reflection, values, allocator, std::move(log)) {}
+          libraries(engine_libraries), bridge(reflection, values, allocator, std::move(log)),
+          inherited(reflection, bridge, serial) {}
+
+    void put(const Binding& binding, ManagedValueBridge::Scratch value) {
+        bridge.exchange_property(binding.root, binding.root_address, value);
+        after_live_write(binding);
+        if (binding.selection->identity.flags & object_flag::made_from)
+            inherited.changed(binding.selection->identity, binding.root, std::move(value));
+        else
+            value.cleanup();
+    }
 
     static std::string key(const core::Region& region) {
         return region.storage_key + ":" + region.canonical_path;
     }
     static std::string lookup_key(const core::ResourceLocator& locator, const core::PropertyPath& path) {
         std::string result;
-        for (const auto& part :
-             {locator.provider, locator.target, locator.row, locator.class_guard, path.string()}) {
+        for (const std::string& part : {locator.provider.str(), locator.target.str(), locator.row.str(),
+                                        locator.class_guard.str(), path.string()}) {
             result += std::to_string(part.size());
             result += ':';
             result += part;
@@ -212,6 +243,13 @@ struct ObjectPropertyProvider::Impl {
                     if (!property)
                         return error(Code::LifetimeUnverifiable, "array element schema unavailable");
                     capture(property);
+                } else if (info.type == "MapProperty") {
+                    property =
+                        platform::safe_read_at<void*>(property, bindings.reflection_layout().property_second)
+                            .value_or(nullptr);
+                    if (!property)
+                        return error(Code::LifetimeUnverifiable, "map value schema unavailable");
+                    capture(property);
                 } else
                     return error(Code::LifetimeUnverifiable, "indexed property schema changed");
             }
@@ -228,14 +266,18 @@ struct ObjectPropertyProvider::Impl {
     }
 
     core::Result<std::string> input_text(const Binding& binding, const Value& value) {
+        return input_text(binding.leaf, binding.leaf_info, single_element(binding), value);
+    }
+    core::Result<std::string> input_text(void* property, const PropertyMetadata& info, bool single,
+                                         const Value& value) {
         if (value.kind() == core::ValueKind::Bytes) {
             const auto& bytes = value.as_bytes();
             if (std::find(bytes.begin(), bytes.end(), 0) != bytes.end())
                 return error(Code::InvalidArgument, "property text contains NUL");
             return std::string(bytes.begin(), bytes.end());
         }
-        auto scalar = field_type(ResolvedLeaf{binding.leaf, nullptr, binding.leaf_type, {}, {}, false});
-        if (binding.leaf_info.array_dim > 1 && !single_element(binding))
+        auto scalar = field_type(ResolvedLeaf{property, nullptr, info.type, {}, {}, false});
+        if (info.array_dim > 1 && !single)
             scalar = error(Code::TypeMismatch, "complete static array requires import text");
         PropertyValue converted;
         if (scalar) {
@@ -261,25 +303,109 @@ struct ObjectPropertyProvider::Impl {
             else
                 converted.value = decoded->as_float();
         } else if (value.kind() == core::ValueKind::String) {
-            if (binding.leaf_type == "TextProperty")
+            if (info.type == "TextProperty")
                 converted.value = PropertyInvariantText{value.as_string()};
             else
                 converted.value = PropertyString{value.as_string()};
         } else
-            return error(Code::TypeMismatch, "this value does not fit " + binding.leaf_type);
+            return error(Code::TypeMismatch, "this value does not fit " + info.type);
         auto text = to_property_text(converted);
         if (!text)
             return text.error();
         return text;
     }
 
-    core::Result<ResolvedLeaf> projection(const Binding& binding, void* root_memory) {
+    MapEntries entries(const ObjectTargets::Selection& selection, bool add = false) {
+        return [this, owner = selection.identity.object, add](void* property, void* map,
+                                                              core::PathSegment& key) {
+            return bridge.entry(property, map, key, owner, add);
+        };
+    }
+    core::Result<ResolvedLeaf> inside(void* property, void* memory, const core::PropertyPath& path,
+                                      const MapEntries& lookup) {
+        if (path.segments.empty())
+            return ResolvedLeaf{property, memory, bindings.property(property).type, {}, {}, true};
+        auto* const structure =
+            bindings.property(property).type == "StructProperty"
+                ? platform::safe_read_at<void*>(property, bindings.reflection_layout().property_inner)
+                      .value_or(nullptr)
+                : nullptr;
+        if (!structure)
+            return error(Code::PathNotFound,
+                         bindings.property(property).name + " is no struct, so nothing in it has a name");
         std::string why;
-        auto leaf = resolve_leaf(bindings, binding.selection->identity.klass, root_memory,
-                                 binding.path.string(), why, true, true, binding.root);
+        auto leaf =
+            resolve_leaf(bindings, structure, memory, path.string(), why, false, true, nullptr, lookup);
         if (!leaf)
             return error(Code::PathNotFound, why);
         return *leaf;
+    }
+
+    core::Result<ResolvedLeaf> projection(const Binding& binding, void* memory, bool add = false) {
+        if (binding.entry)
+            return inside(binding.whole, memory, binding.entry->rest, entries(*binding.selection, add));
+        std::string why;
+        auto leaf = resolve_leaf(bindings, binding.selection->identity.klass, memory, binding.path.string(),
+                                 why, true, true, binding.root);
+        if (!leaf)
+            return error(Code::PathNotFound, why);
+        return *leaf;
+    }
+
+    struct Place {
+        void* map{};
+        void* value{};
+    };
+    Place place(const ObjectTargets::Selection& selection, const Entry& entry, core::PathSegment& key) {
+        std::string why;
+        const auto map = resolve_leaf(bindings, selection.identity.klass, selection.identity.object,
+                                      entry.map.string(), why, false, true);
+        if (!map || map->property != entry.property)
+            throw std::runtime_error("the map is no longer where it was: " + why);
+        return {map->address, bridge.entry(map->property, map->address, key, selection.identity.object)};
+    }
+
+    void* live(const Binding& binding) {
+        if (!binding.entry)
+            return binding.root_address;
+        auto key = binding.entry->key;
+        return place(*binding.selection, *binding.entry, key).value;
+    }
+    static std::string entry_storage(const std::string& root, const std::string& name) {
+        return root + ":" + name;
+    }
+
+    core::Error copied_entry(const Binding& binding, const json::Value& orders, ResolvedLeaf& leaf,
+                             const std::function<const void*(core::PathSegment&)>& source) {
+        auto* const owner = binding.selection->identity.object;
+        if (const auto* from = orders.find("from")) {
+            auto named = core::PropertyPath::parse("K" + *from->string());
+            if (!named)
+                return named.error();
+            auto key = named->segments[1];
+            const auto* original = source(key);
+            if (!original)
+                return error(Code::NotFound,
+                             "from: the map has no entry " + core::PropertyPath{{key}}.string());
+            bridge.copy_property(leaf.property, leaf.address, original);
+        }
+        if (const auto* set = orders.find("set"))
+            for (const auto& [name, given] : *set->object()) {
+                const auto path = core::PropertyPath::parse(name);
+                if (!path)
+                    return path.error();
+                const auto part =
+                    inside(leaf.property, leaf.address, path.value(), entries(*binding.selection, true));
+                if (!part)
+                    return error(part.error().code, name + ": " + part.error().message);
+                const bool single = path->segments.back().kind == core::PathSegment::Kind::Index;
+                const auto text = input_text(part->property, bindings.property(part->property), single,
+                                             host::values::value(given));
+                if (!text)
+                    return error(text.error().code, name + ": " + text.error().message);
+                bridge.import(part->property, text.value(), part->address, owner, single);
+            }
+        return {};
     }
 
     core::Result<core::Region> bind(const core::ResourceLocator& locator, const core::PropertyPath& path) {
@@ -310,7 +436,8 @@ struct ObjectPropertyProvider::Impl {
                 auto* object = selected->identity.object;
                 if (serial_quarantined.contains(object))
                     return error(Code::WriteFailed, "object serial admission quarantined; no native retry");
-                const auto admission = certify_owned_object_serial(bindings, serial_operation, object);
+                const auto admission =
+                    certify_owned_object_serial(targets.discovery(), serial_operation, object);
                 if (admission.uncertain)
                     serial_quarantined.insert(object);
                 if (!admission.admitted)
@@ -358,7 +485,10 @@ struct ObjectPropertyProvider::Impl {
                 info.offset > class_size || width > static_cast<std::uint64_t>(class_size - info.offset))
                 return error(Code::ReadFailed, "root property exceeds class storage");
             std::string why;
-            auto leaf = [&] {
+            auto entry = first_entry(*selected, path);
+            if (!entry)
+                return entry.error();
+            auto leaf = entry.value() ? entry_leaf(*selected, *entry.value(), why) : [&] {
                 const platform::ReadScope reads;
                 Timer timer{timings.leaves_us};
                 return resolve_leaf(bindings, selected->identity.klass, selected->identity.object,
@@ -370,6 +500,11 @@ struct ObjectPropertyProvider::Impl {
             if (!descriptor && descriptor.error().code != Code::TypeMismatch)
                 return descriptor.error();
             const bool semantic = path.segments.size() != 1 || info.array_dim != 1 || !descriptor;
+            auto* const whole =
+                entry.value() ? platform::safe_read_at<void*>(entry.value()->property,
+                                                              bindings.reflection_layout().property_second)
+                                    .value_or(nullptr)
+                              : root;
             core::Region region;
             region.identity = {1, static_cast<std::uint64_t>(selected->identity.index),
                                static_cast<std::uint64_t>(selected->identity.serial), 0};
@@ -389,6 +524,12 @@ struct ObjectPropertyProvider::Impl {
             region.storage_key =
                 std::to_string(selected->identity.index) + ":" + std::to_string(selected->identity.serial) +
                 ":" + std::to_string(reinterpret_cast<std::uintptr_t>(semantic ? root_address : address));
+            if (entry.value()) {
+                region.inside = region.storage_key;
+                region.storage_key =
+                    entry_storage(region.inside, entry.value()->map_name +
+                                                     core::PropertyPath{{entry.value()->key}}.string());
+            }
             region.byte_mask.assign(semantic ? 1 : region.type.size, 0xFF);
             if (!semantic && region.type.kind == core::ScalarKind::Bool)
                 region.byte_mask[0] = region.type.bool_field_mask;
@@ -416,7 +557,9 @@ struct ObjectPropertyProvider::Impl {
                 leaf->type == "BoolProperty" ? bool_layout(bindings.reflection_layout(), leaf->property) : 0,
                 semantic ? std::vector<std::uintptr_t>{} : leaf->layout_trace,
                 schema.value(),
-                semantic};
+                semantic,
+                std::move(entry).value(),
+                whole};
             const auto certificate = key(region);
             if (bindings_by_key.contains(certificate)) {
                 const auto valid = validate(region);
@@ -437,9 +580,220 @@ struct ObjectPropertyProvider::Impl {
         }
     }
 
+    core::Result<std::optional<Entry>> first_entry(const ObjectTargets::Selection& selected,
+                                                   const core::PropertyPath& path) {
+        void* structure = selected.identity.klass;
+        void* property{};
+        for (std::size_t i = 0; i < path.segments.size(); ++i) {
+            const auto& segment = path.segments[i];
+            const auto& layout = bindings.reflection_layout();
+            if (segment.kind == core::PathSegment::Kind::Field) {
+                if (property)
+                    structure =
+                        bindings.property(property).type == "StructProperty"
+                            ? platform::safe_read_at<void*>(property, layout.property_inner).value_or(nullptr)
+                            : nullptr;
+                property = structure ? bridge.field(structure, segment.field) : nullptr;
+                if (!property)
+                    return std::optional<Entry>{};
+                continue;
+            }
+            const auto info = bindings.property(property);
+            if (info.type != "MapProperty") {
+                if (info.type == "ArrayProperty")
+                    property =
+                        platform::safe_read_at<void*>(property, layout.property_inner).value_or(nullptr);
+                if (!property)
+                    return std::optional<Entry>{};
+                continue;
+            }
+            Entry entry;
+            entry.map.segments.assign(path.segments.begin(), path.segments.begin() + i);
+            entry.rest.segments.assign(path.segments.begin() + i + 1, path.segments.end());
+            entry.key = segment;
+            entry.property = property;
+            return std::optional(std::move(entry));
+        }
+        return std::optional<Entry>{};
+    }
+
+    std::optional<ResolvedLeaf> entry_leaf(const ObjectTargets::Selection& selected, Entry& entry,
+                                           std::string& why) {
+        const auto map = resolve_leaf(bindings, selected.identity.klass, selected.identity.object,
+                                      entry.map.string(), why, false, true);
+        if (!map)
+            return std::nullopt;
+        entry.map_name = map->canonical_path;
+        auto* const live = place(selected, entry, entry.key).value;
+        const auto name = entry.map_name + core::PropertyPath{{entry.key}}.string();
+        auto* const property =
+            platform::safe_read_at<void*>(entry.property, bindings.reflection_layout().property_second)
+                .value_or(nullptr);
+        if (!property || (!live && !entry.rest.segments.empty())) {
+            why = "there is no " + name + "; give the whole entry, or from which other one it starts";
+            return std::nullopt;
+        }
+
+        auto copy = bridge.scratch_property(property, live);
+        auto leaf = inside(property, copy.data(), entry.rest, entries(selected, true));
+        copy.cleanup();
+        if (!leaf) {
+            why = leaf.error().message;
+            return std::nullopt;
+        }
+        leaf->canonical_path = name + (leaf->canonical_path.empty() ? "" : "." + leaf->canonical_path);
+        leaf->address = nullptr;
+        return leaf.value();
+    }
+
+    core::Result<ManagedValueBridge::Scratch> written_entry(const Binding& binding, const core::Value& value,
+                                                            std::span<const std::uint8_t> base,
+                                                            ResolvedLeaf& leaf) {
+        auto* const owner = binding.selection->identity.object;
+        const auto& entry = *binding.entry;
+        const bool all = entry.rest.segments.empty();
+        json::Result orders;
+        if (value.kind() == core::ValueKind::Json) {
+            orders = json::parse(value.as_json());
+            if (!orders.value || !orders.value->object())
+                return error(Code::TypeMismatch, "this value does not fit " + binding.leaf_type);
+        }
+        const bool remove = orders.value && orders.value->find("remove");
+        ManagedValueBridge::Scratch scratch;
+        if (remove && all)
+            return scratch;
+        if (base.empty()) {
+            if (auto* now = live(binding))
+                scratch = bridge.scratch_property(binding.whole, now);
+        } else if (!absent(base)) {
+            const auto text = unpack(base);
+            if (!text)
+                return text.error();
+            scratch = bridge.scratch_property(binding.whole);
+            bridge.import(binding.whole, text.value(), scratch.data(), owner);
+        }
+        if (!scratch.data()) {
+            if (!all)
+                return error(Code::PathNotFound,
+                             "there is no " + entry.map_name + core::PropertyPath{{entry.key}}.string());
+            scratch = bridge.scratch_property(binding.whole);
+        }
+
+        auto map_inside = [&]() -> core::Result<ResolvedLeaf> {
+            auto way = entry.rest;
+            way.segments.pop_back();
+            auto found = inside(binding.whole, scratch.data(), way, entries(*binding.selection));
+            if (found && found->type != "MapProperty")
+                return error(Code::InvalidArgument, "only an entry of a map can be copied or removed");
+            return found;
+        };
+        if (remove) {
+            const auto map = map_inside();
+            if (!map)
+                return map.error();
+            bridge.remove_entry(map->property, map->address, entry.rest.segments.back(), owner);
+            return scratch;
+        }
+        auto found = projection(binding, scratch.data(), true);
+        if (!found)
+            return found.error();
+        leaf = std::move(found).value();
+        if (!orders.value) {
+            auto text = input_text(binding, value);
+            if (!text)
+                return text.error();
+            bridge.import(leaf.property, text.value(), leaf.address, owner, single_element(binding));
+            return scratch;
+        }
+        ManagedValueBridge::Scratch original;
+        const auto made =
+            copied_entry(binding, *orders.value, leaf, [&](core::PathSegment& key) -> const void* {
+                if (!all) {
+                    const auto map = map_inside();
+                    return map ? bridge.entry(map->property, map->address, key, owner) : nullptr;
+                }
+                const auto* now = place(*binding.selection, entry, key).value;
+                const auto kept = originals.find(entry_storage(
+                    binding.region.inside, entry.map_name + core::PropertyPath{{key}}.string()));
+                if (kept == originals.end())
+                    return now;
+                if (absent(kept->second))
+                    return nullptr;
+                original = bridge.scratch_property(binding.whole);
+                bridge.import(binding.whole, unpack(kept->second).value(), original.data(), owner);
+                return original.data();
+            });
+        if (all && made.code == Code::NotFound && orders.value->find("optional"))
+            return ManagedValueBridge::Scratch{};
+        if (!made.ok())
+            return made;
+        return scratch;
+    }
+
+    core::Error write_entry(const Binding& binding, const core::Region& region,
+                            std::span<const std::uint8_t> desired, bool& mutation) {
+        auto* const owner = binding.selection->identity.object;
+        auto key = binding.entry->key;
+        const auto at = place(*binding.selection, *binding.entry, key);
+        const auto before =
+            at.value ? pack(exported(binding, at.value)) : core::Result<std::vector<std::uint8_t>>(no_entry);
+        if (!before)
+            return before.error();
+        ManagedValueBridge::Scratch scratch;
+        if (!absent(desired)) {
+            const auto text = unpack(desired);
+            if (!text)
+                return text.error();
+            scratch = bridge.scratch_property(binding.whole, at.value);
+            bridge.import(binding.whole, text.value(), scratch.data(), owner, false,
+                          exported(binding, scratch.data()));
+            const auto canonical = pack(exported(binding, scratch.data()));
+            if (!canonical || !std::ranges::equal(canonical.value(), desired))
+                return error(Code::InvalidArgument, "entry payload is not canonical engine text");
+            if (at.value && bridge.identical_property(binding.whole, at.value, scratch.data()))
+                return {};
+        } else if (!at.value)
+            return {};
+        const auto kept = originals.try_emplace(region.storage_key, before.value()).first;
+
+        const bool source = binding.selection->identity.flags & object_flag::made_from;
+        ManagedValueBridge::Scratch root;
+        auto* map = at.map;
+        if (source) {
+            root = bridge.scratch_property(binding.root, binding.root_address);
+            std::string why;
+            const auto copied = resolve_leaf(bindings, binding.selection->identity.klass, root.data(),
+                                             binding.entry->map.string(), why, true, true, binding.root);
+            if (!copied)
+                return error(Code::PathNotFound, why);
+            map = copied->address;
+        }
+        mutation = true;
+        if (scratch.data())
+            bridge.put_entry(binding.entry->property, map, key, scratch, owner);
+        else
+            bridge.remove_entry(binding.entry->property, map, key, owner);
+        if (source)
+            put(binding, std::move(root));
+        else
+            after_live_write(binding);
+        const auto reread = validate(region);
+        const auto* now = reread.ok() ? live(binding) : nullptr;
+        if (reread.ok() &&
+            (scratch.data() ? now && bridge.identical_property(binding.whole, now, scratch.data()) : !now)) {
+            if (std::ranges::equal(kept->second, desired))
+                originals.erase(kept);
+            return {};
+        }
+        quarantined.insert(region.storage_key);
+        return reread.ok() ? error(Code::WriteFailed, "map entry publication readback mismatch") : reread;
+    }
+
     core::Result<ManagedValueBridge::Scratch> written(const Binding& binding, const core::Value& value,
                                                       std::span<const std::uint8_t> base,
                                                       ResolvedLeaf& leaf) {
+        if (binding.entry)
+            return written_entry(binding, value, base, leaf);
         auto text = input_text(binding, value);
         if (!text)
             return text.error();
@@ -448,7 +802,8 @@ struct ObjectPropertyProvider::Impl {
             const auto root = unpack(base);
             if (!root)
                 return root.error();
-            bridge.import(binding.root, root.value(), scratch.data(), binding.selection->identity.object);
+            bridge.import(binding.root, root.value(), scratch.data(), binding.selection->identity.object,
+                          false, exported(binding, scratch.data()));
         }
         auto found = projection(binding, scratch.data());
         if (!found)
@@ -460,11 +815,13 @@ struct ObjectPropertyProvider::Impl {
     }
 
     std::string exported(const Binding& binding, const void* data) {
-        return one_text_form(bridge.export_property(binding.root, data, binding.selection->identity.object));
+        return one_text_form(bridge.export_property(binding.whole, data, binding.selection->identity.object));
     }
 
     core::Result<core::EncodedValue> root_text(const Binding& binding, const core::Region& region,
                                                ManagedValueBridge::Scratch scratch) {
+        if (!scratch.data())
+            return core::EncodedValue{no_entry, region.byte_mask};
         auto bytes = pack(exported(binding, scratch.data()));
         scratch.cleanup();
         if (!bytes)
@@ -600,19 +957,13 @@ struct ObjectPropertyProvider::Impl {
                 return valid;
             if (!bridge.identical_property(binding.root, binding.root_address, scratch.data())) {
                 mutation = true;
-                bridge.copy_property(binding.root, binding.root_address, scratch.data());
-                after_live_write(binding);
+                put(binding, std::move(scratch));
                 valid = validate(region);
                 if (!valid.ok()) {
                     quarantined.insert(region.storage_key);
                     return valid;
                 }
-                if (!bridge.identical_property(binding.root, binding.root_address, scratch.data())) {
-                    quarantined.insert(region.storage_key);
-                    return error(Code::WriteFailed, "scalar publication readback mismatch");
-                }
             }
-            scratch.cleanup();
         }
         return {};
     }
@@ -633,6 +984,7 @@ struct ObjectPropertyProvider::Impl {
             certified_bindings.erase(&binding->second);
             bindings_by_key.erase(binding);
         }
+        originals.erase(storage_key);
         aliases.erase(found);
     }
 
@@ -673,7 +1025,7 @@ struct ObjectPropertyProvider::Impl {
 };
 
 ObjectPropertyProvider::ObjectPropertyProvider(ReflectionBindings& bindings, ObjectTargets& targets,
-                                               ObjectSerialOperation& serial, ValueOperations& operations,
+                                               ObjectOperations& serial, ValueOperations& operations,
                                                EngineAllocator& allocator, EngineLibraries& libraries,
                                                ManagedValueBridge::Log log)
     : impl_(std::make_unique<Impl>(bindings, targets, serial, operations, allocator, libraries,
@@ -694,6 +1046,17 @@ ManagedValueBridge::ExportTimings ObjectPropertyProvider::export_timings() const
 void ObjectPropertyProvider::begin_pass() {
     impl_->next_pass();
 }
+void ObjectPropertyProvider::arrive(void* object, const ObjectRecord& record) {
+    if (impl_->inherited.arrive(object, record))
+        impl_->next_pass();
+}
+void ObjectPropertyProvider::pass_on() {
+    if (impl_->inherited.pass_on())
+        impl_->next_pass();
+}
+void ObjectPropertyProvider::forget_gone() {
+    impl_->inherited.forget_gone();
+}
 void ObjectPropertyProvider::frame() {
     impl_->next_pass();
     impl_->timings = {};
@@ -705,7 +1068,8 @@ core::Result<core::Region> ObjectPropertyProvider::bind(const core::ResourceLoca
     return impl_->bind(locator, path);
 }
 std::optional<core::Result<core::ReadResult>>
-ObjectPropertyProvider::read_value(const core::ResourceLocator& locator, const core::PropertyPath& path) {
+ObjectPropertyProvider::read_value(const core::ResourceLocator& locator, const core::PropertyPath& path,
+                                   std::string_view) {
     if (!impl_->bindings.on_game_thread())
         return error(Code::NotReady, "an object is read on the game thread only");
     try {
@@ -714,8 +1078,8 @@ ObjectPropertyProvider::read_value(const core::ResourceLocator& locator, const c
             return selected.error();
         const auto& identity = selected->identity;
         std::string why;
-        const auto leaf =
-            resolve_leaf(impl_->bindings, identity.klass, identity.object, path.string(), why, false, true);
+        const auto leaf = resolve_leaf(impl_->bindings, identity.klass, identity.object, path.string(), why,
+                                       false, true, nullptr, impl_->entries(selected.value()));
         if (!leaf)
             return error(Code::PathNotFound, why);
         core::ReadResult result;
@@ -747,7 +1111,9 @@ core::Result<std::vector<std::uint8_t>> ObjectPropertyProvider::read(const core:
         const auto& binding = impl_->bindings_by_key.at(Impl::key(region));
         if (binding.semantic) {
             Impl::Timer timer{impl_->timings.exports_us};
-            return pack(impl_->exported(binding, binding.root_address));
+            const auto* now = impl_->live(binding);
+            return now ? pack(impl_->exported(binding, now))
+                       : core::Result<std::vector<std::uint8_t>>(no_entry);
         }
         std::vector<std::uint8_t> bytes(region.byte_mask.size());
         if (!platform::safe_copy(binding.address + region.offset, bytes.data(), bytes.size()))
@@ -797,6 +1163,8 @@ core::Result<core::EncodedValue> ObjectPropertyProvider::prepare(const core::Reg
         if (cacheable && result)
             binding.prepared_root.emplace(value, result.value());
         return result;
+    } catch (const NotLoaded& waits) {
+        return error(Code::NotReady, waits.what());
     } catch (const std::exception& exception) {
         return error(Code::TypeMismatch, exception.what());
     }
@@ -818,6 +1186,8 @@ core::Result<core::EncodedValue> ObjectPropertyProvider::prepare_on(const core::
         if (!scratch)
             return scratch.error();
         return impl_->root_text(binding, region, std::move(scratch).value());
+    } catch (const NotLoaded& waits) {
+        return error(Code::NotReady, waits.what());
     } catch (const std::exception& exception) {
         return error(Code::TypeMismatch, exception.what());
     }
@@ -832,16 +1202,20 @@ core::Result<core::Value> ObjectPropertyProvider::decode(const core::Region& reg
         const auto& binding = impl_->bindings_by_key.at(Impl::key(region));
         if (!binding.semantic)
             return core::decode_value(bytes, region.type);
+        if (binding.entry && absent(bytes))
+            return removed;
         auto text = unpack(bytes);
         if (!text)
             return text.error();
-        if (binding.path.segments.size() == 1)
+        if (binding.entry ? binding.entry->rest.segments.empty() : binding.path.segments.size() == 1)
             return core::Value::bytes({text->begin(), text->end()});
-        auto scratch = impl_->bridge.scratch_property(binding.root);
-        impl_->bridge.import(binding.root, text.value(), scratch.data(), binding.selection->identity.object);
+        auto scratch = impl_->bridge.scratch_property(binding.whole);
+        impl_->bridge.import(binding.whole, text.value(), scratch.data(), binding.selection->identity.object);
         auto leaf = impl_->projection(binding, scratch.data());
         if (!leaf)
-            return leaf.error();
+            return binding.entry && leaf.error().code == Code::PathNotFound
+                       ? core::Result<core::Value>(removed)
+                       : leaf.error();
         auto type = impl_->field_type(leaf.value());
         if (binding.leaf_info.array_dim > 1 && !Impl::single_element(binding))
             type = error(Code::TypeMismatch, "complete static array projection");
@@ -864,6 +1238,8 @@ core::Result<core::Value> ObjectPropertyProvider::decode(const core::Region& reg
         }
         scratch.cleanup();
         return result;
+    } catch (const NotLoaded& waits) {
+        return error(Code::NotReady, waits.what());
     } catch (const std::exception& exception) {
         return error(Code::ReadFailed, exception.what());
     }
@@ -881,6 +1257,8 @@ core::Error ObjectPropertyProvider::write(const core::Region& region, std::span<
         const auto& binding = impl_->bindings_by_key.at(Impl::key(region));
         if (!binding.semantic)
             return impl_->publish_scalar(region, desired, mutation);
+        if (binding.entry)
+            return impl_->write_entry(binding, region, desired, mutation);
         auto scratch = impl_->bridge.scratch_property(binding.root, binding.root_address);
         auto text = unpack(desired);
         if (!text)
@@ -896,20 +1274,16 @@ core::Error ObjectPropertyProvider::write(const core::Region& region, std::span<
             return source;
         if (!impl_->bridge.identical_property(binding.root, binding.root_address, scratch.data())) {
             mutation = true;
-            impl_->bridge.copy_property(binding.root, binding.root_address, scratch.data());
-            impl_->after_live_write(binding);
+            impl_->put(binding, std::move(scratch));
             auto reread = validate(region);
             if (!reread.ok()) {
                 impl_->quarantined.insert(region.storage_key);
                 return reread;
             }
-            if (!impl_->bridge.identical_property(binding.root, binding.root_address, scratch.data())) {
-                impl_->quarantined.insert(region.storage_key);
-                return error(Code::WriteFailed, "property publication readback mismatch");
-            }
         }
-        scratch.cleanup();
         return {};
+    } catch (const NotLoaded& waits) {
+        return error(Code::NotReady, waits.what());
     } catch (const std::exception& exception) {
         if (mutation || impl_->bridge.unknown_events() != unknown)
             impl_->quarantined.insert(region.storage_key);

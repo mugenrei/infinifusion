@@ -64,7 +64,7 @@ asset it is for.
 | `fields` | `set` |
 | `"op": "remove"` | `"remove": true` |
 | `/Game/X/Table.Table` | `/Game/X/Table` is enough. The long form still works. |
-| `Camera_FOV_12_706467AF40ACBCF117A47CBACC9E162F` | `Camera_FOV` is enough. The long form still works. |
+| `MsgAsset_2_BE129CF040410E30C604E1A9FAB1549C` | `MsgAsset` is enough. The long form still works. |
 | `{ "$type": "text", "value": "Mugen" }` | `"Mugen"` is enough. The long form still works, and text per language still needs it. |
 
 **Binary tables**

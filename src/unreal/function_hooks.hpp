@@ -8,7 +8,9 @@
 #include "unreal/object_discovery.hpp"
 #include "unreal/value_operations.hpp"
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <string>
 
 namespace infinifusion::unreal {
 
@@ -25,7 +27,16 @@ public:
 
     void tick(std::chrono::steady_clock::time_point now);
 
-    void object_loaded(std::string path);
+    struct Watch {
+        std::string path;
+        std::function<bool()> wanted;
+        std::function<void(void* self)> pre, post;
+    };
+    void watch(Watch);
+
+    void refresh();
+
+    void object_loaded(void* object, std::string_view path);
 
     struct Impl;
 
@@ -36,7 +47,7 @@ private:
 using ScriptBody = ScriptCallLayout::Native;
 void run_script_function(void* context, void* stack, void* result, ScriptBody body);
 
-bool script_function_hooked(const void* stack) noexcept;
+bool script_function_hooked(void* context, const void* stack) noexcept;
 
 void script_function_skipped(const void* stack, const char* why) noexcept;
 

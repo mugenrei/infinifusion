@@ -11,7 +11,7 @@ A mod seldom needs this class itself: `BattleAICommand_C` has short functions fo
 | Word | Means |
 | --- | --- |
 | `PL`, `EN` | The player's side, the enemies |
-| `Aishou` | A resistance, as a number: 0 blocks, below 100 resists, 100 is neutral, above 100 is weak, 999 drains, 1000 repels |
+| `Aishou` | A resistance, as a number: 0 blocks, below 100 resists, 100 is neutral, above 100 is weak, 999 repels, 1000 drains |
 | `Plus`, `Flat`, `Minus` | Resists, neutral, weak |
 | `Hojo` | A skill that supports |
 | `Provoke`, `Chohatsu` | Somebody who provokes, so that enemies aim at them |

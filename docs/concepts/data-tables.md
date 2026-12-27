@@ -39,6 +39,8 @@ name has a typo. The log lists new rows as `added rows: ...`.
       "set": { "DevilID": 1042 } } ] }
 ```
 
+`from` can also find the row by what is in it: `"from": { "where": { "DevilID": 27 } }`.
+
 **Make a new row from nothing.** Leave out `from`, and fields you don't set get the table's default values.
 
 **Remove a row**:

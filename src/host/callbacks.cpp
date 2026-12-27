@@ -1,8 +1,11 @@
 #include "host/callbacks.hpp"
+#include "core/path_identity.hpp"
 #include "core/suggest.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <tuple>
 
@@ -44,6 +47,14 @@ CallbackContext* CallbackContext::find(IF_Context handle) {
     return context;
 }
 
+struct Callbacks::Account {
+    std::string owner, name;
+    std::int64_t frame_us{}, slowest_us{};
+    std::uint32_t frame_runs{}, slowest_runs{}, slow_frames{}, failures{};
+    std::string failure;
+    std::chrono::steady_clock::time_point next_failure_log{}, next_slow_log{};
+    void judge(std::chrono::steady_clock::time_point now, std::deque<std::string>& logs);
+};
 struct Callbacks::Callback {
     IF_Callback id{};
     Owner owner;
@@ -51,11 +62,8 @@ struct Callbacks::Callback {
     IF_CallbackFunction function{};
     void* user_data{};
     std::atomic<bool> active{true};
-
-    std::int64_t frame_us{}, slowest_us{};
-    std::uint32_t frame_runs{}, slowest_runs{}, slow_frames{}, failures{};
-    std::string failure;
-    std::chrono::steady_clock::time_point next_failure_log{}, next_slow_log{};
+    std::shared_ptr<Account> account;
+    double seconds{}, since{}, due{};
     std::string told;
     bool running{};
     auto order() const { return std::tie(owner.priority, owner.ordering_key, owner.name, id); }
@@ -77,7 +85,16 @@ core::Result<IF_Callback> Callbacks::add(const Owner& owner, std::string point, 
         return core::make_error(ErrorCode::NotFound,
                                 "there is no callback point " + point + "; this build has " + names);
     }
-    if (known->second == target.empty())
+    const bool once = point == after, timer = once || point == every;
+    if (timer) {
+        const auto* const end = target.data() + target.size();
+        const auto read = std::from_chars(target.data(), end, callback->seconds);
+        if (read.ec != std::errc{} || read.ptr != end || !std::isfinite(callback->seconds) ||
+            callback->seconds < 0)
+            return core::make_error(ErrorCode::InvalidArgument,
+                                    point + " takes seconds, such as 0.5" +
+                                        (target.empty() ? "" : ", not " + target));
+    } else if (known->second == target.empty())
         return core::make_error(ErrorCode::InvalidArgument,
                                 point + (known->second ? " needs a function to watch" : " takes no target"));
     if (next_ == std::numeric_limits<IF_Callback>::max())
@@ -89,6 +106,23 @@ core::Result<IF_Callback> Callbacks::add(const Owner& owner, std::string point, 
     callback->target = std::move(target);
     callback->function = function;
     callback->user_data = user_data;
+    auto account = once ? once_[owner.id] : nullptr;
+    if (!account) {
+        account = std::make_shared<Account>();
+        account->owner = owner.name;
+        account->name = "callback at " + callback->point +
+                        (once || callback->target.empty() ? "" : " " + callback->target);
+        if (once)
+            once_[owner.id] = account;
+    }
+    callback->account = std::move(account);
+    if (timer) {
+        callback->since = time_;
+        callback->due = time_ + callback->seconds;
+        timers_.push_back(std::move(callback));
+        count_ = callbacks_.size() + timers_.size();
+        return id;
+    }
     callbacks_.insert(std::upper_bound(callbacks_.begin(), callbacks_.end(), callback,
                                        [](const auto& a, const auto& b) { return a->order() < b->order(); }),
                       std::move(callback));
@@ -97,27 +131,46 @@ core::Result<IF_Callback> Callbacks::add(const Owner& owner, std::string point, 
 }
 bool Callbacks::remove(IF_Owner owner, IF_Callback id) {
     std::scoped_lock lock(mutex_);
-    const auto found = std::find_if(callbacks_.begin(), callbacks_.end(), [&](const auto& callback) {
-        return callback->id == id && callback->owner.id == owner;
-    });
-    if (found == callbacks_.end())
-        return false;
-    (*found)->active = false;
-    callbacks_.erase(found);
-    changed();
-    return true;
+    for (auto* const list : {&callbacks_, &timers_}) {
+        const auto found = std::ranges::find_if(
+            *list, [&](const auto& callback) { return callback->id == id && callback->owner.id == owner; });
+        if (found == list->end())
+            continue;
+        (*found)->active = false;
+        list->erase(found);
+        if (list == &callbacks_)
+            changed();
+        count_ = callbacks_.size() + timers_.size();
+        return true;
+    }
+    return false;
 }
 std::size_t Callbacks::retire(IF_Owner owner) {
     std::scoped_lock lock(mutex_);
-    const auto removed = std::erase_if(callbacks_, [&](const auto& callback) {
+    retired_.insert(owner);
+    const auto of_owner = [&](const auto& callback) {
         if (callback->owner.id != owner)
             return false;
         callback->active = false;
         return true;
-    });
+    };
+    const auto removed = std::erase_if(callbacks_, of_owner);
     if (removed)
         changed();
-    return removed;
+    const auto waiting = std::erase_if(timers_, of_owner);
+    once_.erase(owner);
+    count_ = callbacks_.size() + timers_.size();
+    return removed + waiting;
+}
+bool Callbacks::retired(IF_Owner owner) {
+    std::scoped_lock lock(mutex_);
+    return retired_.contains(owner);
+}
+bool Callbacks::listened(std::string_view point) {
+    if (!count_.load(std::memory_order_relaxed) || !open_)
+        return false;
+    std::scoped_lock lock(mutex_);
+    return table()->contains(point);
 }
 std::shared_ptr<const Callbacks::Table> Callbacks::table() {
     if (!table_) {
@@ -130,7 +183,7 @@ std::shared_ptr<const Callbacks::Table> Callbacks::table() {
 }
 void Callbacks::changed() {
     table_.reset();
-    count_ = callbacks_.size();
+    count_ = callbacks_.size() + timers_.size();
     generation_.fetch_add(1, std::memory_order_release);
 }
 
@@ -174,52 +227,89 @@ void Callbacks::take_logs(std::deque<std::string>& out) {
 }
 
 void Callbacks::end_frame() {
-    if (!count_.load(std::memory_order_relaxed))
-        return;
     std::scoped_lock lock(mutex_);
     const auto now = std::chrono::steady_clock::now();
-    for (const auto& callback : callbacks_) {
-        const auto name = [&] {
-            return "callback at " + callback->point + (callback->target.empty() ? "" : " " + callback->target);
-        };
-        if (callback->frame_us > 8000) {
-            ++callback->slow_frames;
-            if (callback->frame_us > callback->slowest_us) {
-                callback->slowest_us = callback->frame_us;
-                callback->slowest_runs = callback->frame_runs;
-            }
+    for (const auto* const list : {&callbacks_, &timers_})
+        for (const auto& callback : *list)
+            if (callback->point != after)
+                callback->account->judge(now, logs_);
+    for (const auto& [owner, account] : once_)
+        account->judge(now, logs_);
+}
+void Callbacks::Account::judge(std::chrono::steady_clock::time_point now, std::deque<std::string>& logs) {
+    if (frame_us > 8000) {
+        ++slow_frames;
+        if (frame_us > slowest_us) {
+            slowest_us = frame_us;
+            slowest_runs = frame_runs;
         }
-        callback->frame_us = 0;
-        callback->frame_runs = 0;
+    }
+    frame_us = 0;
+    frame_runs = 0;
 
-        if (callback->slow_frames && now >= callback->next_slow_log) {
-            logs_.push_back(source_line(
-                callback->owner.name, 1,
-                "slow: " + name() + " held the game for " +
-                    std::to_string((callback->slowest_us + 500) / 1000) + " ms in one frame" +
-                    (callback->slowest_runs > 1 ? ", in " + std::to_string(callback->slowest_runs) + " runs"
-                                                : "") +
-                    (callback->slow_frames > 1 ? "; " + std::to_string(callback->slow_frames) +
-                                                     " frames over 8 ms since the last line"
-                                               : "")));
-            callback->slow_frames = 0;
-            callback->slowest_us = 0;
-            callback->next_slow_log = now + std::chrono::seconds(10);
-        }
-        if (callback->failures && now >= callback->next_failure_log) {
-            logs_.push_back(source_line(
-                callback->owner.name, 2,
-                name() + " failed" +
-                    (callback->failures > 1 ? " " + std::to_string(callback->failures) + " times" : "") +
-                    callback->failure + "; the game kept its own values"));
-            callback->failures = 0;
-            callback->next_failure_log = now + std::chrono::seconds(10);
-        }
+    if (slow_frames && now >= next_slow_log) {
+        logs.push_back(source_line(
+            owner, 1,
+            "slow: " + name + " held the game for " + std::to_string((slowest_us + 500) / 1000) +
+                " ms in one frame" +
+                (slowest_runs > 1 ? ", in " + std::to_string(slowest_runs) + " runs" : "") +
+                (slow_frames > 1
+                     ? "; " + std::to_string(slow_frames) + " frames over 8 ms since the last line"
+                     : "")));
+        slow_frames = 0;
+        slowest_us = 0;
+        next_slow_log = now + std::chrono::seconds(10);
+    }
+    if (failures && now >= next_failure_log) {
+        logs.push_back(source_line(owner, 2,
+                                   name + " failed" +
+                                       (failures > 1 ? " " + std::to_string(failures) + " times" : "") +
+                                       failure + "; the game kept its own values"));
+        failures = 0;
+        next_failure_log = now + std::chrono::seconds(10);
     }
 }
 
+void Callbacks::pass(double seconds, bool held) {
+    if (!open_)
+        return;
+    List due;
+    {
+        std::scoped_lock lock(mutex_);
+        time_ += seconds;
+        if (held)
+            return;
+        std::ranges::copy_if(timers_, std::back_inserter(due),
+                             [&](const auto& callback) { return callback->due <= time_; });
+        std::ranges::sort(due, [](const auto& a, const auto& b) {
+            return a->due != b->due ? a->due < b->due : a->order() < b->order();
+        });
+    }
+    for (const auto& callback : due) {
+        Event event{callback->point, callback->point, {}};
+        {
+            std::scoped_lock lock(mutex_);
+            if (!callback->active || callback->running)
+                continue;
+            event.values.emplace_back("seconds", core::Value::floating(time_ - callback->since));
+            if (callback->point == every) {
+                callback->since = time_;
+                callback->due += callback->seconds;
+                if (callback->due <= time_)
+                    callback->due = time_ + callback->seconds;
+            }
+        }
+        if (run(*callback, &event) != IF_NOT_READY && callback->point == after)
+            callback->active = false;
+    }
+    if (due.empty())
+        return;
+    std::scoped_lock lock(mutex_);
+    std::erase_if(timers_, [](const auto& callback) { return !callback->active; });
+    count_ = callbacks_.size() + timers_.size();
+}
 void Callbacks::run(std::string_view point, std::span<const std::string> targets, CallbackFrame* frame,
-                    bool held) {
+                    bool held, IF_Owner owner) {
     if (!count_.load(std::memory_order_relaxed) || !open_)
         return;
     std::shared_ptr<const Table> known;
@@ -257,39 +347,83 @@ void Callbacks::run(std::string_view point, std::span<const std::string> targets
     }
     for (const auto& callback : *list) {
 
-        if (!callback->active || callback->running)
-            continue;
-        const auto started = std::chrono::steady_clock::now();
-        uint32_t code{};
-        std::string commit_error;
-        {
-            CallbackContext context(next_context_.fetch_add(1), callback->owner.id, frame);
-            callback->running = true;
-            try {
-                code = callback->function(context.id, callback->id, callback->user_data);
-            } catch (...) {
-                code = IF_INTERNAL;
-            }
-            callback->running = false;
-            for (auto it = context.writes.begin(); code == IF_OK && it != context.writes.end(); ++it)
-                if (auto error = frame->set(it->first, it->second); !error.ok()) {
-                    code = static_cast<uint32_t>(error.code);
-                    commit_error = it->first + ": " + error.message;
-                }
-        }
-        callback->frame_us += std::chrono::duration_cast<std::chrono::microseconds>(
-                                  std::chrono::steady_clock::now() - started)
-                                  .count();
-        ++callback->frame_runs;
-        if (code != IF_OK) {
-            ++callback->failures;
-
-            callback->failure = !commit_error.empty() ? ": " + commit_error
-                                : code == IF_INTERNAL
-                                    ? ""
-                                    : ": " + std::string(core::to_string(static_cast<ErrorCode>(code)));
-        }
+        if (callback->active && !callback->running && (!owner || callback->owner.id == owner))
+            run(*callback, frame);
     }
+}
+uint32_t Callbacks::run(Callback& callback, CallbackFrame* frame) {
+    uint32_t code{};
+    auto reason = call(callback, frame, code);
+
+    if (code != IF_OK && !(code == IF_NOT_READY && reason.empty())) {
+        ++callback.account->failures;
+        callback.account->failure = reason.empty() ? "" : ": " + std::move(reason);
+    }
+    return code;
+}
+
+std::string Callbacks::call(Callback& callback, CallbackFrame* frame, uint32_t& code) {
+    const auto started = std::chrono::steady_clock::now();
+    std::string reason;
+    {
+        CallbackContext context(next_context_.fetch_add(1), callback.owner.id, frame);
+        callback.running = true;
+        try {
+            code = callback.function(context.id, callback.id, callback.user_data);
+        } catch (...) {
+            code = IF_INTERNAL;
+        }
+        callback.running = false;
+        for (auto it = context.writes.begin(); code == IF_OK && it != context.writes.end(); ++it)
+            if (auto error = frame->set(it->first, it->second); !error.ok()) {
+                code = static_cast<uint32_t>(error.code);
+                reason = it->first + ": " + error.message;
+            }
+    }
+    callback.account->frame_us +=
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started)
+            .count();
+    ++callback.account->frame_runs;
+    if (reason.empty() && code != IF_OK && code != IF_INTERNAL && code != IF_NOT_READY)
+        reason = core::to_string(static_cast<ErrorCode>(code));
+    return reason;
+}
+bool Callbacks::has(IF_Owner owner, IF_Callback id, std::string_view point) {
+    std::scoped_lock lock(mutex_);
+    return std::ranges::any_of(callbacks_, [&](const auto& callback) {
+        return callback->id == id && callback->owner.id == owner && callback->point == point;
+    });
+}
+std::vector<std::pair<std::string, IF_Callback>> Callbacks::offered(std::string_view point,
+                                                                    std::string_view mod) {
+    const auto id = core::name_key(mod);
+    std::vector<std::pair<std::string, IF_Callback>> found;
+    std::scoped_lock lock(mutex_);
+    for (const auto& callback : callbacks_)
+        if (callback->point == point && core::name_key(callback->owner.name) == id)
+            found.emplace_back(callback->target, callback->id);
+    return found;
+}
+std::string Callbacks::run_one(IF_Callback id, CallbackFrame& frame, bool held) {
+    std::shared_ptr<Callback> callback;
+    {
+        std::scoped_lock lock(mutex_);
+        const auto found = std::ranges::find(callbacks_, id, &Callback::id);
+        if (found != callbacks_.end())
+            callback = *found;
+    }
+    if (!callback)
+        return "the mod took it back";
+    if (held || !open_)
+        return "the game loaded this while no function can run";
+    if (callback->running)
+        return "it runs already, and a function cannot be called from inside itself";
+    uint32_t code{};
+    const auto reason = call(*callback, &frame, code);
+    return code == IF_OK          ? ""
+           : !reason.empty()      ? reason
+           : code == IF_NOT_READY ? "the mod is still starting"
+                                  : "the mod's log says why";
 }
 
 }

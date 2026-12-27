@@ -6,25 +6,13 @@ Menus are laid out on a picture 1920 points wide and 1080 high, whatever the res
 
 ```lua
 -- A text of your own, on the layer with the moon.
-local label
-infinifusion.tick.on(function()
-    if label then return end
-    local object, window = unreal.object, nil
-    for _, widget in ipairs(unreal.widget.GetAllWidgetsOfClass("/Script/UMG.UserWidget", true)) do
-        if widget:find("WB_MoonAge_C", 1, true) then window = widget end
-    end
-    if not window then return end
-    local canvas = object.find { class = "/Script/UMG.CanvasPanel", path = window .. ".WidgetTree.CanvasPanel_0" }[1]
-    label = unreal.gameplay_statics.SpawnObject("/Script/UMG.TextBlock", window)
-    object.call(label, "SetText", "Hello Da'at")
-    object.call(label, "SetColorAndOpacity", { SpecifiedColor = { R = 1, G = 0.8, B = 0.2, A = 1 } })
-    local slot = object.call(canvas, "AddChildToCanvas", label)
-    object.call(slot, "SetAutoSize", true)
-    object.call(slot, "SetPosition", { X = 600, Y = 500 })
-end)
+unreal.widget { class = "/Script/UMG.TextBlock",
+                parent = { class = "/Game/Blueprints/UI/MoonAge/WB_MoonAge" }, inside = "CanvasPanel_0",
+                set = { Text = "Hello Da'at", ColorAndOpacity = { SpecifiedColor = { R = 1, G = 0.8, B = 0.2, A = 1 } } },
+                slot = { Position = { X = 600, Y = 500 }, AutoSize = true } }
 ```
 
-Such a widget stays when the mod is turned off; `RemoveFromParent` takes it away.
+[`unreal.widget`](../../REFERENCE.md#unrealwidget) puts it there whenever the game shows that window, changes it while it is seen, and takes it away with the mod. The functions below are for the rest: they work on every widget, and what they change stays when the mod is turned off.
 
 ## WidgetBlueprintLibrary
 

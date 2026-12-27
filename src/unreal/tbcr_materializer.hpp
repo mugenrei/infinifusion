@@ -2,7 +2,9 @@
 #include "unreal/tbcr_source.hpp"
 #include <array>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace infinifusion::unreal {
 
@@ -36,14 +38,21 @@ struct TbcrMaterializerAccess {
     WriteHeader write_header;
 };
 
+using TbcrOthers = std::function<std::optional<std::span<const core::TbcrPatchProvider::Definition>>(
+    std::span<const core::Refusal>)>;
+
 class TbcrSourceMaterializer {
     struct Projection {
         TbcrSourceIdentity identity;
         std::uintptr_t data{};
-        infinifusion::tbcr::Bytes base, last;
+        infinifusion::tbcr::Bytes base;
+        std::size_t last{};
     };
     std::map<std::string, Projection, std::less<>> projections_;
 
+    static std::size_t hashed(const infinifusion::tbcr::Bytes& bytes) noexcept {
+        return std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    }
     static std::uint32_t fingerprint(std::span<const std::uint8_t> bytes) noexcept {
         std::uint32_t hash = 2166136261u;
         for (auto byte : bytes)
@@ -60,7 +69,8 @@ public:
     TbcrPublication apply(std::string_view asset, const TbcrSourceIdentity& identity,
                           std::uintptr_t current_data_stamp, bool fresh_source, TbcrBufferHeader header,
                           std::span<const core::TbcrPatchProvider::Definition> definitions, Access& access,
-                          TbcrMaterialization& partial) {
+                          TbcrMaterialization& partial, const TbcrFunction& run = {},
+                          const TbcrOthers& others = {}) {
         partial = {};
         if (!header.data || header.num < 12 || header.max < header.num)
             throw std::runtime_error("TBCR source header unavailable");
@@ -82,16 +92,26 @@ public:
             next.identity = identity;
             next.data = current_data_stamp;
             next.base = original;
-            next.last = original;
+            next.last = hashed(original);
             if (projection == projections_.end())
                 projection = projections_.emplace(std::string(asset), std::move(next)).first;
             else
                 projection->second = std::move(next);
-        } else if (projection->second.data != current_data_stamp || projection->second.last != original) {
+        } else if (projection->second.data != current_data_stamp ||
+                   projection->second.last != hashed(original)) {
             throw std::runtime_error(
                 "TBCR source changed outside the owned image; no reappend or baseline overwrite");
         }
-        auto candidate = compose_tbcr_source(projection->second.base, asset, definitions);
+        auto candidate = compose_tbcr_source(projection->second.base, asset, definitions, run);
+        for (auto told = candidate.refused; others;) {
+            const auto instead = others(told);
+            if (!instead)
+                break;
+            auto next = compose_tbcr_source(projection->second.base, asset, *instead, run);
+            told = next.refused;
+            next.refused.insert(next.refused.begin(), candidate.refused.begin(), candidate.refused.end());
+            candidate = std::move(next);
+        }
         if (candidate.bytes.size() > static_cast<std::size_t>(INT32_MAX))
             throw std::runtime_error("TBCR composed source exceeds native TArray int32 capacity");
         partial.before_bytes = static_cast<std::uint32_t>(original.size());
@@ -188,10 +208,10 @@ public:
             throw std::runtime_error("TBCR source publication identity outcome unknown");
         for (const auto& section : target_document.sections())
             partial.table_records.push_back(section.record_count);
-        projection->second.last = std::move(candidate.bytes);
+        projection->second.last = hashed(candidate.bytes);
         projection->second.data = reinterpret_cast<std::uintptr_t>(published.data);
         partial.before_hash = fingerprint(original);
-        partial.after_hash = fingerprint(projection->second.last);
+        partial.after_hash = fingerprint(candidate.bytes);
         return partial.state;
     }
 };

@@ -3,6 +3,7 @@
 #include "unreal/engine_allocator.hpp"
 #include "unreal/engine_bindings.hpp"
 #include "unreal/value_operations.hpp"
+#include "core/provider.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -45,6 +46,8 @@ public:
         void quarantine() noexcept;
         void release() noexcept;
         void cleanup();
+
+        void abandon() noexcept;
     };
     using ParameterFrame = Scratch;
 
@@ -62,6 +65,8 @@ public:
     Scratch scratch(void* structure, const void* source = nullptr);
     Scratch scratch_property(void* property, const void* source = nullptr);
     void copy_property(void* property, void* destination, const void* source);
+
+    void exchange_property(void* property, void* destination, Scratch& value);
     bool identical_property(void* property, const void* first, const void* second,
                             bool single_element = false);
     std::string export_property(void* property, const void* source, void* owner, bool single_element = false);
@@ -77,6 +82,24 @@ public:
 
     void import(void* property, std::string_view text, void* destination, void* owner,
                 bool single_element = false, std::string_view current = {});
+
+    void* entry(void* map_property, void* map, core::PathSegment& key, void* owner, bool add = false);
+
+    std::vector<Name> rows_holding(void* structure, const std::vector<Name>& order,
+                                   const std::unordered_map<Name, void*, NameHash>& rows,
+                                   const std::map<std::string, std::string>& values, void* owner);
+    void put_entry(void* map_property, void* map, const core::PathSegment& key, const Scratch& value,
+                   void* owner);
+
+    struct Entry {
+        const void* key{};
+        void* value{};
+    };
+    std::vector<Entry> entries(void* map_property, const void* map);
+    void* find_entry(void* map_property, const void* map, const void* key);
+    void put_entry(void* map_property, void* map, const void* key, const void* value);
+    void remove_entry(void* map_property, void* map, const void* key);
+    void remove_entry(void* map_property, void* map, const core::PathSegment& key, void* owner);
     bool matches_expected(void* structure, const void* source,
                           const std::map<std::string, std::string>& expected, void* owner);
     void validate_table(void* table) const;
@@ -98,6 +121,9 @@ private:
     bool dispose(State&) noexcept;
     void validate_parameter(const Parameter&) const;
     void* table_row_structure(void* table) const;
+    struct MapView;
+    MapView map_view(void* map_property, const void* map);
+    Scratch map_key(void* map_property, const core::PathSegment& key, void* owner);
     void import_one(void* property, std::string_view text, void* destination, void* owner);
     std::string text_from_engine(std::u16string_view text) const;
     std::u16string input(std::string_view text) const;

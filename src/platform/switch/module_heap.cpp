@@ -16,20 +16,23 @@ extern "C" {
 namespace {
 namespace switch_runtime = infinifusion::platform::switch_runtime;
 using Memory = infinifusion::runtime::switch_runtime::build::SdkMemory;
+using Pages = infinifusion::runtime::switch_runtime::build::GamePages;
 
 constexpr std::size_t bootstrap_bytes = 1024 * 1024;
 alignas(4096) unsigned char bootstrap[bootstrap_bytes];
 
 constexpr std::size_t guard_bytes = 64;
 constexpr unsigned char guard = 0xa5;
-constexpr std::uint32_t growth_disabled = 2;
+
+struct Game {
+    std::uintptr_t (*take)(std::size_t* size, Pages::Block*,
+                           std::size_t alignment);
+    void (*give)(Pages::Block*);
+    const std::uint64_t* left;
+    const std::uint64_t* unused;
+} game_memory;
 
 struct Sdk {
-    bool (*enabled)();
-    Result (*allocate_region)(std::uintptr_t*, std::size_t);
-    Result (*allocate_pages)(std::uintptr_t, std::size_t);
-    Result (*free_pages)(std::uintptr_t, std::size_t);
-    Result (*free_region)(std::uintptr_t);
     void (*construct)(void*);
     void (*initialize)(void*, void*, std::size_t, bool);
     void (*finalize)(void*);
@@ -41,9 +44,10 @@ struct Sdk {
 
 struct Region {
     alignas(16) unsigned char allocator[Memory::allocator_bytes + guard_bytes];
-    std::uintptr_t base;
+    Pages::Block pages;
     std::size_t size;
     std::size_t allocations;
+    std::uint64_t refused;
     Region* next;
 };
 static_assert(sizeof(Region) <= Memory::page_bytes);
@@ -60,7 +64,6 @@ Region* regions;
 std::uint64_t region_count, region_bytes;
 std::uint64_t bootstrap_used, bootstrap_peak;
 bool bootstrap_ready;
-std::uint32_t growth_error;
 std::uint32_t lock_word;
 switch_runtime::HeapUsage failure_usage;
 std::uint64_t failure_count, failed_size;
@@ -156,43 +159,38 @@ bool guard_intact(const Region& region) {
     return true;
 }
 
-std::uintptr_t reserve(std::size_t size) {
-    std::uintptr_t base{};
-    growth_error = sdk.allocate_region(&base, size);
-    if (growth_error)
-        return 0;
-    growth_error = sdk.allocate_pages(base, size);
-    if (growth_error) {
-        sdk.free_region(base);
-        return 0;
-    }
-    return base;
+std::uint64_t game_left() {
+    return __atomic_load_n(game_memory.left, __ATOMIC_RELAXED);
+}
+std::uint64_t game_unused() {
+    return __atomic_load_n(game_memory.unused, __ATOMIC_RELAXED);
+}
+
+bool reserve(std::size_t size, Pages::Block& pages) {
+    return size <= game_left() + game_unused() && game_memory.take(&size, &pages, Memory::page_bytes);
 }
 
 Region* add_region(std::size_t request) {
-    if (!sdk.enabled())
-        return growth_error = growth_disabled, nullptr;
     if (request > SIZE_MAX / 2)
         return nullptr;
     const auto whole = [](std::size_t bytes) {
         return round_page(bytes + Memory::page_bytes + Memory::allocator_minimum_bytes);
     };
-    const std::size_t least = whole(request), doubled = whole(bootstrap_bytes + region_bytes);
-    std::size_t size = doubled > least ? doubled : least;
-    std::uintptr_t base = reserve(size);
-    if (!base && size > least)
-        base = reserve(size = least);
-    if (!base)
+    const std::size_t least = whole(request), grown = whole(bootstrap_bytes + region_bytes / 4);
+    std::size_t size = grown > least ? grown : least;
+    Pages::Block pages{};
+    if (!reserve(size, pages) && (size == least || !reserve(size = least, pages)))
         return nullptr;
-    auto* region = reinterpret_cast<Region*>(base);
+    auto* region = reinterpret_cast<Region*>(pages.address);
     std::memset(region->allocator, guard, sizeof(region->allocator));
     sdk.construct(region->allocator);
-    sdk.initialize(region->allocator, reinterpret_cast<void*>(base + Memory::page_bytes), size - Memory::page_bytes,
-                   false);
+    sdk.initialize(region->allocator, reinterpret_cast<void*>(pages.address + Memory::page_bytes),
+                   size - Memory::page_bytes, false);
     if (!guard_intact(*region))
         std::terminate();
     region->allocations = 0;
-    region->base = base;
+    region->refused = 0;
+    region->pages = pages;
     region->size = size;
 
     region->next = nullptr;
@@ -213,16 +211,21 @@ void release_region(Region* region) {
         }
     --region_count;
     region_bytes -= region->size;
-    const auto base = region->base, size = region->size;
+    auto pages = region->pages;
     sdk.finalize(region->allocator);
-    sdk.free_pages(base, size);
-    sdk.free_region(base);
+    game_memory.give(&pages);
+}
+
+std::uint64_t size_bit(std::size_t size) {
+    return std::uint64_t{1} << (63 - __builtin_clzll(size));
 }
 
 void* region_allocate(Region* region, std::size_t size, std::size_t alignment) {
     void* block = sdk.allocate(region->allocator, size + alignment, alignment);
-    if (!block)
+    if (!block) {
+        region->refused |= size_bit(size + alignment);
         return nullptr;
+    }
     void* memory = static_cast<unsigned char*>(block) + alignment;
     *header_of(memory) = {reinterpret_cast<std::uintptr_t>(region), reinterpret_cast<std::uintptr_t>(block)};
     ++region->allocations;
@@ -232,13 +235,26 @@ void* region_allocate(Region* region, std::size_t size, std::size_t alignment) {
 void* regions_allocate(std::size_t size, std::size_t alignment) {
     if (alignment < sizeof(Header))
         alignment = sizeof(Header);
-    if (size > SIZE_MAX - alignment)
+    if (size > SIZE_MAX / 4 || alignment > SIZE_MAX / 4)
         return nullptr;
-    for (Region* region = regions; region; region = region->next)
+
+    for (const bool again : {false, true})
+        for (Region* region = regions; region; region = region->next)
+            if (again == static_cast<bool>(region->refused & size_bit(size + alignment)))
+                if (void* memory = region_allocate(region, size, alignment))
+                    return memory;
+
+    const std::size_t block = size + alignment;
+    for (std::size_t room = Memory::allocator_minimum_bytes + block / 64; room < SIZE_MAX / 2 - block;
+         room *= 2) {
+        Region* region = add_region(block + room);
+        if (!region)
+            return nullptr;
         if (void* memory = region_allocate(region, size, alignment))
             return memory;
-    Region* region = add_region(size + alignment);
-    return region ? region_allocate(region, size, alignment) : nullptr;
+        release_region(region);
+    }
+    return nullptr;
 }
 
 std::size_t region_usable(void* memory) {
@@ -252,6 +268,7 @@ void region_free(void* memory) {
     const Header header = *header_of(memory);
     auto* region = reinterpret_cast<Region*>(header.first);
     sdk.free(region->allocator, reinterpret_cast<void*>(header.second));
+    region->refused = 0;
 
     if (!--region->allocations && region_count > 1)
         release_region(region);
@@ -328,10 +345,11 @@ void* allocate_or_throw(std::size_t size, std::size_t alignment) {
     }
 }
 
-template <class Function> bool bind(std::uint64_t sdk_base, std::uint64_t rva, const std::uint8_t* bytes,
-                                    unsigned size, Function& function) {
+template <class Function>
+bool bind(std::uint64_t base, std::uint64_t rva, const std::uint8_t* bytes, unsigned size,
+          Function& function) {
     std::uint64_t address{};
-    if (!switch_runtime::certified_sdk_entry(sdk_base, rva, bytes, size, &address))
+    if (!switch_runtime::certified_entry(base, rva, bytes, size, &address))
         return false;
     function = reinterpret_cast<Function>(address);
     return true;
@@ -339,20 +357,24 @@ template <class Function> bool bind(std::uint64_t sdk_base, std::uint64_t rva, c
 }
 
 namespace infinifusion::platform::switch_runtime {
-bool bind_sdk_memory(std::uint64_t sdk_base) {
+bool bind_module_heap(std::uint64_t main_base, std::uint64_t sdk_base) {
     using T = Memory;
     Sdk bound{};
+    Game pages{};
 #define IF_BIND(field, name) bind(sdk_base, T::name##_rva, T::name##_bytes, sizeof(T::name##_bytes), bound.field)
-    if (!IF_BIND(enabled, enabled) || !IF_BIND(allocate_region, allocate_region) ||
-        !IF_BIND(allocate_pages, allocate_pages) || !IF_BIND(free_pages, free_pages) ||
-        !IF_BIND(free_region, free_region) || !IF_BIND(construct, allocator_construct) ||
-        !IF_BIND(initialize, allocator_initialize) || !IF_BIND(finalize, allocator_finalize) ||
-        !IF_BIND(allocate, allocator_allocate) || !IF_BIND(free, allocator_free) ||
-        !IF_BIND(free_size, allocator_free_size) || !IF_BIND(size_of, allocator_size_of))
+    if (!bind(main_base, Pages::take_rva, Pages::take_bytes, sizeof(Pages::take_bytes), pages.take) ||
+        !bind(main_base, Pages::give_rva, Pages::give_bytes, sizeof(Pages::give_bytes), pages.give) ||
+        !IF_BIND(construct, allocator_construct) || !IF_BIND(initialize, allocator_initialize) ||
+        !IF_BIND(finalize, allocator_finalize) || !IF_BIND(allocate, allocator_allocate) ||
+        !IF_BIND(free, allocator_free) || !IF_BIND(free_size, allocator_free_size) ||
+        !IF_BIND(size_of, allocator_size_of))
         return false;
 #undef IF_BIND
+    pages.left = reinterpret_cast<const std::uint64_t*>(main_base + Pages::left_rva);
+    pages.unused = reinterpret_cast<const std::uint64_t*>(main_base + Pages::unused_rva);
     Lock lock;
     sdk = bound;
+    game_memory = pages;
     regions_bound = true;
     return true;
 }
@@ -369,10 +391,19 @@ HeapReport heap_report() {
         for (const Region* region = regions; region; region = region->next)
             usage.region_free += sdk.free_size(region->allocator);
         usage.regions_bound = regions_bound;
-        usage.growth_error = growth_error;
     }
-    return {usage, failure_usage, __atomic_load_n(&failure_count, __ATOMIC_RELAXED),
-            __atomic_load_n(&failed_size, __ATOMIC_RELAXED)};
+    u64 game_used = 0, game_limit = 0;
+    if (svcGetInfo(&game_used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0) ||
+        svcGetInfo(&game_limit, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0))
+        game_used = game_limit = 0;
+    return {usage,
+            failure_usage,
+            __atomic_load_n(&failure_count, __ATOMIC_RELAXED),
+            __atomic_load_n(&failed_size, __ATOMIC_RELAXED),
+            game_used,
+            game_limit,
+            usage.regions_bound ? game_left() : 0,
+            usage.regions_bound ? game_unused() : 0};
 }
 }
 

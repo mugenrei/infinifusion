@@ -7,6 +7,8 @@
 #include "unreal/property_numeric.hpp"
 #include "unreal/property_path.hpp"
 #include "unreal/property_scalar.hpp"
+#include "unreal/property_text.hpp"
+#include "unreal/sparse_containers.hpp"
 #include "unreal/property_chain.hpp"
 #include "unreal/object_discovery.hpp"
 #include "unreal/tbcr_source.hpp"
@@ -14,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -110,6 +113,15 @@ void ManagedValueBridge::Scratch::release() noexcept {
     state_->bridge->owned_.erase(state_.get());
     state_->memory = nullptr;
     state_.reset();
+}
+void ManagedValueBridge::Scratch::abandon() noexcept {
+    if (!state_)
+        return;
+    auto& allocator = state_->bridge->allocator_;
+    void* freed{};
+    if (state_->memory && allocator.unchanged(state_->allocator))
+        static_cast<void>(allocator.resize(state_->allocator, state_->memory, 0, &freed));
+    release();
 }
 void ManagedValueBridge::Scratch::cleanup() {
     if (state_ && !state_->bridge->dispose(*state_))
@@ -464,6 +476,23 @@ void ManagedValueBridge::copy_property(void* property_field, void* destination, 
     }
 }
 
+void ManagedValueBridge::exchange_property(void* property_field, void* destination, Scratch& value) {
+    const auto live = property_lifecycle(property_field);
+    if (!destination || !value.data() || value.uncertain() ||
+        !platform::is_writable_range(destination, live.size))
+        fail("managed property exchange range unavailable");
+    if (property(property_field).type == "BoolProperty") {
+        auto old = scratch_property(property_field, destination);
+        copy_property(property_field, destination, value.data());
+        value = std::move(old);
+        return;
+    }
+    std::vector<std::uint8_t> old(live.size);
+    std::memcpy(old.data(), destination, live.size);
+    std::memcpy(destination, value.data(), live.size);
+    std::memcpy(value.data(), old.data(), live.size);
+}
+
 bool ManagedValueBridge::identical_property(void* property_field, const void* first, const void* second,
                                             bool single_element) {
     const auto live = property_lifecycle(property_field);
@@ -783,19 +812,26 @@ void ManagedValueBridge::import(void* property_field, std::string_view text, voi
             return {};
         return {reinterpret_cast<std::uintptr_t>(selected), property(selected).name};
     };
+    std::map<void*, PropertyMetadata> known;
+    const auto once = [&](void* asked) -> const PropertyMetadata& {
+        const auto found = known.find(asked);
+        return found != known.end() ? found->second : known.emplace(asked, property(asked)).first->second;
+    };
     callbacks.scalar_validation = [&](std::uintptr_t token, std::string_view leaf) {
         auto* current = reinterpret_cast<void*>(token);
-        const auto info = property(current);
+        const auto& info = once(current);
 
         const bool may_name = info.type == "EnumProperty" || info.type == "ByteProperty";
         auto* inner = may_name ? read_at<void*>(current, layout.property_inner).value_or(nullptr) : nullptr;
         constexpr std::string_view number_starts = "+-.(0123456789";
         if (!inner || leaf.empty() || number_starts.find(leaf.front()) != std::string_view::npos)
-            validate_property_numeric(info.type == "EnumProperty" ? property(inner).type : info.type, leaf);
+            validate_property_numeric(info.type == "EnumProperty" ? once(inner).type : info.type, leaf);
         if (leaf == "None" && (info.type == "StrProperty" || info.type == "TextProperty"))
             throw std::invalid_argument(info.name + " is text: give \"\" for none, not null");
         if (info.type == "ObjectProperty" || info.type == "ClassProperty") {
             void* resolved{};
+            if (operations_.before_reference)
+                operations_.before_reference(current, leaf);
             if (info.element_size != static_cast<std::int32_t>(sizeof(resolved)))
                 fail("hard reference layout invalid");
             import_one(current, leaf, &resolved, owner);
@@ -839,9 +875,9 @@ void ManagedValueBridge::import_one(void* property_field, std::string_view text,
     if (!cursor) {
         const auto type = scalar_field_type(bindings_, property_field, info.type);
         const auto name = text.starts_with('"') ? text.substr(1, text.size() - 2) : text;
-        if (type && !type->enum_entries.empty())
+        if (type && type->enumeration)
             throw std::runtime_error(
-                core::no_enum_value(name, type_words(bindings_, property_field), type->enum_entries));
+                core::no_enum_value(name, type_words(bindings_, property_field), type->names().entries));
         throw std::runtime_error(std::string(text) + " is not a value of " + info.name + " (" +
                                  type_words(bindings_, property_field) + ")");
     }
@@ -885,6 +921,37 @@ bool ManagedValueBridge::matches_expected(void* structure, const void* source,
     return matches;
 }
 
+std::vector<Name> ManagedValueBridge::rows_holding(void* structure, const std::vector<Name>& order,
+                                                   const std::unordered_map<Name, void*, NameHash>& rows,
+                                                   const std::map<std::string, std::string>& values,
+                                                   void* owner) {
+    auto wanted = scratch(structure);
+    const auto size = static_cast<std::int32_t>(struct_stride(structure));
+    std::vector<std::pair<void*, std::int32_t>> fields;
+    for (const auto& [name, text] : values) {
+        auto* selected = field(structure, name);
+        if (!selected)
+            throw std::runtime_error("from: where: " + no_field(bindings_, structure, name));
+        const auto offset = property(selected).offset;
+        if (offset < 0 || offset >= size)
+            throw std::runtime_error("from: where: field layout unavailable: " + name);
+        import(selected, text, static_cast<std::uint8_t*>(wanted.data()) + offset, owner);
+        fields.emplace_back(selected, offset);
+    }
+    std::vector<Name> found;
+    for (const auto& name : order) {
+        const auto row = rows.find(name);
+        if (row != rows.end() && std::ranges::all_of(fields, [&](const auto& field) {
+                return identical_property(field.first,
+                                          static_cast<const std::uint8_t*>(row->second) + field.second,
+                                          static_cast<const std::uint8_t*>(wanted.data()) + field.second);
+            }))
+            found.push_back(name);
+    }
+    wanted.cleanup();
+    return found;
+}
+
 void* ManagedValueBridge::table_row_structure(void* table) const {
     const auto offset = bindings_.reflection_layout().table_row_struct;
     if (offset < 0)
@@ -893,6 +960,146 @@ void* ManagedValueBridge::table_row_structure(void* table) const {
     if (!structure || !*structure)
         fail("managed table row structure unavailable");
     return *structure;
+}
+
+ManagedValueBridge::Scratch ManagedValueBridge::map_key(void* map_property, const core::PathSegment& key,
+                                                        void* owner) {
+    auto* field =
+        read_at<void*>(map_property, bindings_.reflection_layout().property_inner).value_or(nullptr);
+    if (!field)
+        fail("managed map key schema unavailable");
+    const auto info = property(field);
+    const bool index = key.kind == core::PathSegment::Kind::Index;
+    std::int64_t number = key.index;
+    const auto& name = key.field.str();
+    const auto* const end = name.data() + name.size();
+    const bool whole = index || std::from_chars(name.data(), end, number).ptr == end;
+    std::string text = index ? std::to_string(key.index) : name;
+    const auto type = scalar_field_type(bindings_, field, info.type);
+    if (type && type->kind != core::ScalarKind::Bool && type->kind != core::ScalarKind::Float) {
+        const auto encoded = core::encode_value(
+            whole ? core::Value::signed_integer(number) : core::Value::string(text), type.value());
+        const auto decoded = encoded ? core::decode_value(encoded->bytes, type.value())
+                                     : core::Result<core::Value>(encoded.error());
+        if (!decoded)
+            throw std::runtime_error("the key " + text + " of " + property(map_property).name + ": " +
+                                     decoded.error().message);
+        if (decoded->kind() == core::ValueKind::EnumSymbol)
+            text = decoded->as_enum().symbol;
+    } else if (!type && !text.starts_with('(')) {
+        const auto quoted = to_property_text({{PropertyString{text}}});
+        if (!quoted)
+            throw std::runtime_error(quoted.error().message);
+        text = quoted.value();
+    }
+    auto result = scratch_property(field);
+    import(field, text, result.data(), owner);
+    return result;
+}
+
+struct ManagedValueBridge::MapView {
+    void* key_field{};
+    PropertyMetadata keys;
+    ElementLayout elements;
+    SparseContainerHeader header;
+    std::uint8_t* slot(std::int32_t i) const {
+        return static_cast<std::uint8_t*>(header.data) + static_cast<std::size_t>(i) * elements.stride;
+    }
+};
+ManagedValueBridge::MapView ManagedValueBridge::map_view(void* map_property, const void* map) {
+    const auto& layout = bindings_.reflection_layout();
+    auto* const key_field = read_at<void*>(map_property, layout.property_inner).value_or(nullptr);
+    auto* const value_field = read_at<void*>(map_property, layout.property_second).value_or(nullptr);
+    if (!key_field || !value_field)
+        fail("managed map schema unavailable");
+    const auto keys = property(key_field), values = property(value_field);
+    const auto header = read<SparseContainerHeader>(map);
+    if (!header || !sparse_header_valid(*header))
+        fail("managed map storage unavailable");
+    return {key_field, keys,
+            map_layout(static_cast<std::size_t>(keys.element_size), property_lifecycle(key_field).alignment,
+                       static_cast<std::size_t>(values.element_size),
+                       property_lifecycle(value_field).alignment),
+            *header};
+}
+
+std::vector<ManagedValueBridge::Entry> ManagedValueBridge::entries(void* map_property, const void* map) {
+    const auto view = map_view(map_property, map);
+    std::vector<Entry> result;
+    for (std::int32_t i = 0; i < view.header.num_slots; ++i)
+        if (slot_allocated(view.header, i))
+            result.push_back({view.slot(i), view.slot(i) + view.elements.second});
+    return result;
+}
+
+void* ManagedValueBridge::find_entry(void* map_property, const void* map, const void* key) {
+    const auto view = map_view(map_property, map);
+    std::vector<std::uint8_t> slots(static_cast<std::size_t>(view.header.num_slots) * view.elements.stride);
+    if (!slots.empty() && !platform::safe_copy(view.header.data, slots.data(), slots.size()))
+        fail("managed map entries unreadable");
+    const bool plain = view.keys.flags & 0x40000000ull;
+    for (std::int32_t i = 0; i < view.header.num_slots; ++i)
+        if (slot_allocated(view.header, i) &&
+            (plain ? std::memcmp(slots.data() + static_cast<std::size_t>(i) * view.elements.stride, key,
+                                 static_cast<std::size_t>(view.keys.element_size)) == 0
+                   : identical_property(view.key_field, view.slot(i), key)))
+            return view.slot(i) + view.elements.second;
+    return nullptr;
+}
+
+void ManagedValueBridge::put_entry(void* map_property, void* map, const void* key, const void* value) {
+    if (!key || !value || !operations_.put_entry(map_property, map, key, value))
+        fail("managed map entry outcome unknown");
+}
+
+void ManagedValueBridge::remove_entry(void* map_property, void* map, const void* key) {
+    bool removed{};
+    if (!key || !operations_.remove_entry(map_property, map, key, removed))
+        fail("managed map entry removal outcome unknown");
+}
+
+void* ManagedValueBridge::entry(void* map_property, void* map, core::PathSegment& key, void* owner,
+                                bool add) {
+    const auto& layout = bindings_.reflection_layout();
+    auto wanted = map_key(map_property, key, owner);
+    auto* const key_field = read_at<void*>(map_property, layout.property_inner).value_or(nullptr);
+    auto* const value_field = read_at<void*>(map_property, layout.property_second).value_or(nullptr);
+    if (!key_field || !value_field)
+        fail("managed map value schema unavailable");
+    auto text = export_property(key_field, wanted.data(), owner);
+    if (text.size() > 1 && text.front() == '"' && text.back() == '"') {
+        const auto quoted = core::PropertyPath::parse("K[" + text + "]");
+        text = quoted ? quoted->segments[1].field.str() : text.substr(1, text.size() - 2);
+    }
+    if (const auto as_path = core::PropertyPath::parse("K[" + text + "]"))
+        key = as_path->segments[1];
+    else
+        key = {core::PathSegment::Kind::Key, text, 0};
+    auto* found = find_entry(map_property, map, wanted.data());
+    if (!found && add) {
+        auto fresh = scratch_property(value_field);
+        put_entry(map_property, map, wanted.data(), fresh.data());
+        fresh.cleanup();
+        found = find_entry(map_property, map, wanted.data());
+    }
+    wanted.cleanup();
+    return found;
+}
+
+void ManagedValueBridge::put_entry(void* map_property, void* map, const core::PathSegment& key,
+                                   const Scratch& value, void* owner) {
+    auto wanted = map_key(map_property, key, owner);
+    if (value.uncertain())
+        fail("managed map entry outcome unknown");
+    put_entry(map_property, map, wanted.data(), value.data());
+    wanted.cleanup();
+}
+
+void ManagedValueBridge::remove_entry(void* map_property, void* map, const core::PathSegment& key,
+                                      void* owner) {
+    auto wanted = map_key(map_property, key, owner);
+    remove_entry(map_property, map, wanted.data());
+    wanted.cleanup();
 }
 
 void ManagedValueBridge::validate_table(void* table) const {

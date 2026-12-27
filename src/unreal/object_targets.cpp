@@ -53,7 +53,7 @@ ObjectTargets::select(const core::ResourceLocator& locator,
                 fail(Code::TypeMismatch, "default/component selector requires a class target");
             if (locator.row == "defaults")
                 object = class_default(observation, object);
-            else if (locator.row.starts_with("component:") && locator.row.size() > 10)
+            else if (locator.row.str().starts_with("component:") && locator.row.str().size() > 10)
                 object = component(observation, object, std::string_view(locator.row).substr(10)).object;
             else
                 fail(Code::InvalidArgument, "unknown object selector");
@@ -101,8 +101,9 @@ core::Error ObjectTargets::validate(const core::ResourceLocator& locator, const 
         if (!now)
             return now.error();
         if (now->index != old.index || !same_serial(old.serial, now->serial) || now->klass != old.klass ||
-            now->flags != old.flags || now->name.comparison_index != old.name.comparison_index ||
-            now->name.number != old.name.number || now->outer != old.outer)
+            ((now->flags ^ old.flags) & ~object_flag::loading) ||
+            now->name.comparison_index != old.name.comparison_index || now->name.number != old.name.number ||
+            now->outer != old.outer)
             return error(Code::LifetimeUnverifiable, "object role reference changed");
     }
     for (const auto& fact : prior.certificate.reads) {

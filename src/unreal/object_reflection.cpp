@@ -516,8 +516,9 @@ void* ObjectReflection::class_default(Observation& out, void* klass) {
     if (!object)
         fail(Code::NotReady, "class default object not constructed/loaded");
     reference(out, object);
-    if (!(required<std::uint32_t>(object, layout.object_flags) & object_flag::class_default) ||
-        required<void*>(object, layout.object_class) != klass)
+
+    const auto& live = out.certified.at(object);
+    if (!(live.flags & object_flag::class_default) || live.klass != klass)
         fail(Code::GuardMismatch, "class default object identity mismatch");
     return object;
 }
@@ -635,7 +636,7 @@ ObjectReflection::ComponentTarget ObjectReflection::component(Observation& out, 
     auto* defaults = class_default(out, actual_class);
     auto* native = object_field(out, defaults, variable, true);
     if (!native || !is_a(out, native, "/Script/Engine.ActorComponent") ||
-        !(required<std::uint32_t>(native, layout.object_flags) & object_flag::default_subobject))
+        !(out.certified.at(native).flags & object_flag::default_subobject))
         fail(Code::PathNotFound, "selected component not found in SCS or native defaults");
     return {native, actual_class};
 }

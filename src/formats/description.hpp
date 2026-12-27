@@ -12,7 +12,7 @@
 #include <string>
 #include <string_view>
 
-namespace infinifusion::host::definitions {
+namespace infinifusion::description {
 
 struct Refused : std::runtime_error {
     core::ErrorCode code;

@@ -36,8 +36,9 @@ Some settings are in no table. They are properties of a Blueprint: a demon's sca
                "BodyInstance.MassScale": 2.0 } } ] }
 ```
 
-The [values](../REFERENCE.md#values) are the same as in a table. Two differences: text per language does not work here, and
-an enum made in the Blueprint editor needs its inner name, like `NewEnumerator3`.
+One entry of a map has its key in the brackets: `"DevilMap[58].VoiceMap[Attack]"`.
+
+The [values](../REFERENCE.md#values) are the same as in a table, with one difference: text per language does not work here.
 
 ## When it shows
 

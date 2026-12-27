@@ -1,4 +1,5 @@
 #include "lua_mod.hpp"
+#include "core/path_identity.hpp"
 #include "formats/json.hpp"
 #include "infinifusion/sdk.hpp"
 extern "C" {
@@ -29,6 +30,8 @@ constexpr const char* callback_type = "infinifusion callback";
 constexpr const char* name_type = "infinifusion name";
 constexpr const char* function_type = "infinifusion function";
 constexpr const char* call_type = "infinifusion call";
+constexpr const char *after_point = "infinifusion.after", *every_point = "infinifusion.every",
+                     *offer_point = "infinifusion.offer", *mod_service = "infinifusion.mod";
 
 constexpr char null_value{};
 
@@ -77,7 +80,7 @@ void push_json(lua_State* state, const json::Value& value) {
 }
 
 bool write_json(lua_State* state, int index, std::string& out, std::string& where, unsigned depth,
-                std::string& error) {
+                std::string& error, IF_Callback set_function = 0) {
     const auto at = [&] { return where.empty() ? std::string("the description") : where; };
     switch (lua_type(state, index)) {
     case LUA_TNIL:
@@ -118,6 +121,10 @@ bool write_json(lua_State* state, int index, std::string& out, std::string& wher
         }
         [[fallthrough]];
     default:
+        if (set_function && where == "set") {
+            out += "{\"$function\":" + std::to_string(set_function) + "}";
+            return true;
+        }
         error = at() + ": a value is a number, a boolean, a string, a table or infinifusion.null, not a " +
                 lua_typename(state, lua_type(state, index));
         return false;
@@ -184,7 +191,7 @@ bool write_json(lua_State* state, int index, std::string& out, std::string& wher
             where += '.';
         where.append(name, length);
         std::string value;
-        const bool written = write_json(state, -1, value, where, depth + 1, error);
+        const bool written = write_json(state, -1, value, where, depth + 1, error, set_function);
         where.resize(size);
         lua_pop(state, written ? 1 : 2);
         if (!written)
@@ -230,22 +237,39 @@ struct LuaMod::Impl {
     std::string error;
     IF_Api api{};
     IF_Owner owner{};
-    int main_ref{LUA_NOREF};
+    int main_ref{LUA_NOREF}, files_ref{LUA_NOREF};
     bool loaded{}, attempted{}, initialized{}, failed{};
     std::atomic<bool> declared{};
 
     const char* source{};
     size_t source_size{};
-    const char* chunk{};
+    const char *chunk{}, *file{};
 
     std::recursive_mutex mutex;
     IF_Context context{};
+
+    struct Routine {
+        lua_State* state{};
+        int reference{LUA_NOREF};
+    };
+    lua_State* running{};
+    std::vector<Routine> idle;
+    size_t routines{};
+    double pause{};
     struct Callback {
         int function{LUA_NOREF};
         std::string said;
         std::chrono::steady_clock::time_point next{};
+        bool once{}, answers{};
+        bool settings{};
+        bool offered{};
+        Routine paused;
+        IF_Callback of{};
     };
     std::map<IF_Callback, Callback> callbacks;
+    std::vector<std::string> mods;
+    std::map<std::string, std::string> asked;
+    Callback over;
 
     struct Registration {
         Impl* mod;
@@ -255,12 +279,16 @@ struct LuaMod::Impl {
     struct Call {
         Impl* mod;
         IF_Context handle;
+        bool tables, answers, offered;
     };
+
+    static Call*& call_of(lua_State* state) { return *static_cast<Call**>(lua_getextraspace(state)); }
 
     enum class Members : unsigned char {
         listed,
         services,
         functions,
+        offered,
     };
     struct Name {
         Impl* mod;
@@ -269,6 +297,7 @@ struct LuaMod::Impl {
 
     struct Function {
         Impl* mod;
+        bool offered;
     };
 
     struct Definition {
@@ -308,16 +337,16 @@ struct LuaMod::Impl {
     }
 
     bool define(lua_State* state, int description, std::string_view service, uint64_t& number,
-                std::string_view where) {
+                std::string_view where, IF_Callback function) {
         std::string at;
         return attempt([&] {
             json.clear();
-            if (!write_json(state, description, json, at, 0, call_error))
+            if (!write_json(state, description, json, at, 0, call_error, function))
                 return;
             if (number)
-                definitions->replace(number, json, where);
+                definitions->replace(number, json, where, function);
             else
-                number = definitions->define(service, json, where);
+                number = definitions->define(service, json, where, function);
         });
     }
 
@@ -383,6 +412,14 @@ struct LuaMod::Impl {
         });
     }
 
+    bool act(std::string_view service) {
+        return attempt([&] {
+            const IF_Definition action{sizeof(action), 0, span(service), span(json)};
+            if (const auto code = api.context_act(context, &action); code != IF_OK)
+                throw sdk::refused(&api, code);
+        });
+    }
+
     bool changed(lua_State* state, int index, std::string_view before) {
         if (!to_json(state, index, index, false, "the value"))
             return false;
@@ -404,7 +441,12 @@ struct LuaMod::Impl {
             if (const auto code = api.callback_register(owner, &spec, &handle); code != IF_OK)
                 throw sdk::refused(&api, code);
 
-            callbacks[handle].function = reference;
+            auto& entry = callbacks[handle];
+            entry.function = reference;
+            entry.once = point == after_point;
+            entry.offered = point == offer_point;
+            entry.answers = entry.offered || point.ends_with(".set");
+            entry.settings = point == "infinifusion.setting";
         });
         if (registered)
             return handle;
@@ -510,7 +552,9 @@ struct LuaMod::Impl {
             add_member(state, name->mod, "on", on_point);
             break;
         case Members::functions:
-            static_cast<Function*>(lua_newuserdatauv(state, sizeof(Function), 3))->mod = name->mod;
+        case Members::offered:
+            *static_cast<Function*>(lua_newuserdatauv(state, sizeof(Function), 3)) = {
+                name->mod, name->members == Members::offered};
             luaL_setmetatable(state, function_type);
             lua_pushstring(state, full);
             lua_setiuservalue(state, -2, 1);
@@ -527,8 +571,9 @@ struct LuaMod::Impl {
 
     static int define_service(lua_State* state) {
         auto* mod = static_cast<Name*>(luaL_checkudata(state, 1, name_type))->mod;
+        lua_settop(state, 2);
         lua_getiuservalue(state, 1, 1);
-        const auto service = text_at(state, -1);
+        const auto service = text_at(state, 3);
         if (!lua_istable(state, 2))
             return luaL_error(state, "%s takes a description: %s { ... }", service.data, service.data);
         luaL_where(state, 1);
@@ -538,10 +583,57 @@ struct LuaMod::Impl {
         auto* handle = static_cast<Definition*>(lua_newuserdatauv(state, sizeof(Definition), 0));
         *handle = {mod, 0};
         luaL_setmetatable(state, definition_type);
+        const auto function = set_function(state, mod, {service.data, service.length}, 0);
         if (!mod->define(state, 2, {service.data, service.length}, handle->number,
-                         trimmed(where, where_length)))
+                         trimmed(where, where_length), function)) {
+            drop(state, mod, function);
             return luaL_error(state, "%s: %s", service.data, mod->call_error.c_str());
+        }
         return 1;
+    }
+
+    static IF_Callback set_function(lua_State* state, Impl* mod, std::string_view service, uint64_t number) {
+        lua_getfield(state, 2, "set");
+        if (!lua_isfunction(state, -1)) {
+            lua_pop(state, 1);
+            return 0;
+        }
+        const int reference = luaL_ref(state, LUA_REGISTRYINDEX);
+        IF_Callback callback{};
+        (void)mod->attempt([&] {
+            callback = mod->watch(
+                (number ? mod->definitions->service(number) : std::string(service)) + ".set", {}, reference);
+        });
+        if (!callback)
+            luaL_unref(state, LUA_REGISTRYINDEX, reference);
+        return callback;
+    }
+
+    static void drop(lua_State* state, Impl* mod, IF_Callback callback) {
+        if (!callback)
+            return;
+        for (auto it = mod->callbacks.lower_bound(callback); it != mod->callbacks.end();) {
+            const auto handle = it->first;
+            if (handle != callback && it->second.of != callback) {
+                ++it;
+                continue;
+            }
+            (void)mod->api.callback_unregister(mod->owner, handle);
+            luaL_unref(state, LUA_REGISTRYINDEX, it->second.function);
+            const auto paused = it->second.paused;
+            mod->callbacks.erase(it);
+            if (paused.state)
+                mod->end(paused, state, false);
+            it = mod->callbacks.upper_bound(handle);
+        }
+    }
+
+    void end(const Routine& routine, lua_State* from, bool told) {
+        if (lua_closethread(routine.state, from) != LUA_OK && !told &&
+            lua_type(routine.state, -1) == LUA_TSTRING)
+            api.log(owner, 2, text_at(routine.state, -1));
+        lua_settop(routine.state, 0);
+        idle.push_back(routine);
     }
 
     static std::string_view trimmed(const char* where, size_t length) {
@@ -563,8 +655,12 @@ struct LuaMod::Impl {
         luaL_where(state, 1);
         size_t where_length{};
         const char* where = lua_tolstring(state, -1, &where_length);
-        if (!handle->mod->define(state, 2, {}, handle->number, trimmed(where, where_length)))
-            return luaL_error(state, "replace: %s", handle->mod->call_error.c_str());
+        auto* const mod = handle->mod;
+        const auto function = set_function(state, mod, {}, handle->number);
+        if (!mod->define(state, 2, {}, handle->number, trimmed(where, where_length), function)) {
+            drop(state, mod, function);
+            return luaL_error(state, "replace: %s", mod->call_error.c_str());
+        }
         return 0;
     }
 
@@ -576,6 +672,13 @@ struct LuaMod::Impl {
         lua_getfield(state, -1, "state");
         lua_getfield(state, -2, "changes");
         return 2;
+    }
+
+    static int forget_definition(lua_State* state) {
+        const auto* handle = static_cast<Definition*>(luaL_checkudata(state, 1, definition_type));
+        if (handle->number)
+            handle->mod->definitions->forget(handle->number);
+        return 0;
     }
 
     static int remove_definition(lua_State* state) {
@@ -597,7 +700,7 @@ struct LuaMod::Impl {
         registration->handle = mod->watch(point, {target.data, target.length}, reference);
         if (!registration->handle) {
             luaL_unref(state, LUA_REGISTRYINDEX, reference);
-            return luaL_error(state, "%s.on: %s", what, mod->call_error.c_str());
+            return luaL_error(state, "%s: %s", what, mod->call_error.c_str());
         }
         return 1;
     }
@@ -611,36 +714,110 @@ struct LuaMod::Impl {
                               point, point, lua_tostring(state, 1));
         if (!lua_isfunction(state, 1))
             return luaL_error(state, "%s.on takes a function", point);
-        return watch(state, upvalue(state), point, {"", 0}, 1, point);
+        return watch(state, upvalue(state), point, {"", 0}, 1, lua_pushfstring(state, "%s.on", point));
+    }
+
+    static double seconds_at(lua_State* state, int index, const char* what) {
+        const double seconds = lua_type(state, index) == LUA_TNUMBER ? lua_tonumber(state, index) : -1;
+        if (!std::isfinite(seconds) || seconds < 0)
+            luaL_error(state, "%s takes a number of seconds, 0 or more", what);
+        return seconds;
+    }
+
+    static int timer(lua_State* state) {
+        const char* point = lua_tostring(state, lua_upvalueindex(2));
+        const double seconds = seconds_at(state, 1, point);
+        if (!lua_isfunction(state, 2))
+            return luaL_error(state, "%s takes the seconds, then a function", point);
+        char digits[40];
+        const auto end = std::to_chars(digits, digits + sizeof(digits), seconds).ptr;
+        return watch(state, upvalue(state), point, {digits, static_cast<uint32_t>(end - digits)}, 2, point);
+    }
+
+    static int wait(lua_State* state) {
+        auto* mod = upvalue(state);
+        mod->pause = seconds_at(state, 1, "infinifusion.wait");
+        in_callback(state, mod, "infinifusion.wait");
+        if (const auto* call = call_of(state); call && call->answers)
+            return luaL_error(state, "infinifusion.wait: %s",
+                              call->offered ? "the mod that called this function waits for it"
+                                            : "the game waits for what this function sets");
+
+        if (state != mod->running || !lua_isyieldable(state))
+            return luaL_error(state, "infinifusion.wait: what table.sort, string.gsub, require or the end of "
+                                     "another callback runs cannot wait");
+        write_back(state);
+        return lua_yield(state, 0);
     }
 
     static int on_function(lua_State* state) {
         const char* when = lua_type(state, 1) == LUA_TSTRING ? lua_tostring(state, 1) : "";
-        const bool post = !std::strcmp(when, "post");
         const auto target = text_at(state, lua_upvalueindex(2));
-        if (!post && std::strcmp(when, "pre"))
+        if (std::strcmp(when, "pre") && std::strcmp(when, "post"))
             return luaL_error(state, "%s.on takes \"pre\" or \"post\", then a function", target.data);
-        return watch(state, upvalue(state), post ? "unreal.function.post" : "unreal.function.pre", target, 2,
-                     target.data);
+        const char* service = lua_toboolean(state, lua_upvalueindex(3)) ? mod_service : "unreal.function";
+        return watch(state, upvalue(state), lua_pushfstring(state, "%s.%s", service, when), target, 2,
+                     lua_pushfstring(state, "%s.on", target.data));
+    }
+
+    static int offer(lua_State* state) {
+        if (lua_type(state, 1) != LUA_TSTRING || !lua_isfunction(state, 2))
+            return luaL_error(state, "infinifusion.offer takes a name, then a function");
+        return watch(state, upvalue(state), offer_point, text_at(state, 1), 2, offer_point);
     }
 
     static int remove_callback(lua_State* state) {
         auto* registration = static_cast<Registration*>(luaL_checkudata(state, 1, callback_type));
-        auto* mod = registration->mod;
-        const auto found = mod->callbacks.find(registration->handle);
-        if (found == mod->callbacks.end())
+        if (!registration->handle)
             return luaL_error(state, "this callback was removed");
-        (void)mod->api.callback_unregister(mod->owner, found->first);
-        luaL_unref(state, LUA_REGISTRYINDEX, found->second.function);
-        mod->callbacks.erase(found);
-        registration->handle = 0;
+        drop(state, registration->mod, std::exchange(registration->handle, 0));
         return 0;
+    }
+    static int new_routine(lua_State* state) {
+        lua_newthread(state);
+        lua_pushinteger(state, luaL_ref(state, LUA_REGISTRYINDEX));
+        return 1;
+    }
+
+    Routine routine(lua_State* from) {
+        if (!idle.empty()) {
+            const auto last = idle.back();
+            idle.pop_back();
+            return last;
+        }
+        idle.reserve(routines + 1);
+        if (!lua_checkstack(from, 2))
+            return {};
+        lua_pushcfunction(from, new_routine);
+        Routine made;
+        if (lua_pcall(from, 0, 1, 0) == LUA_OK) {
+            made.reference = static_cast<int>(lua_tointeger(from, -1));
+            lua_rawgeti(from, LUA_REGISTRYINDEX, made.reference);
+            made.state = lua_tothread(from, -1);
+            call_of(made.state) = nullptr;
+            lua_pop(from, 1);
+            ++routines;
+        }
+        lua_pop(from, 1);
+        return made;
+    }
+
+    bool resume_later(const Routine& paused, IF_Callback of) {
+        char digits[40];
+        const auto end = std::to_chars(digits, digits + sizeof(digits), pause).ptr;
+        const auto handle = watch(after_point, {digits, static_cast<size_t>(end - digits)}, LUA_NOREF);
+        if (!handle)
+            return false;
+        auto& entry = callbacks[handle];
+        entry.paused = paused;
+        entry.of = of;
+        return true;
     }
 
     static uint32_t IF_CALL run_callback(IF_Context handle, IF_Callback callback, void* user_data) {
         auto* mod = static_cast<Impl*>(user_data);
         if (!mod->declared.load(std::memory_order_acquire))
-            return IF_OK;
+            return IF_NOT_READY;
         try {
             std::scoped_lock lock(mod->mutex);
             auto found = mod->callbacks.find(callback);
@@ -648,65 +825,156 @@ struct LuaMod::Impl {
                 return IF_OK;
             if (mod->failed)
                 return IF_CANCELLED_ERROR;
-            auto* const state = mod->vm;
-            if (!lua_checkstack(state, 4))
-                return IF_LIMIT_EXCEEDED;
-            const int top = lua_gettop(state);
-            lua_pushcfunction(state, callback_chunk);
-            lua_pushlightuserdata(state, mod);
-            lua_pushinteger(state, found->second.function);
-            lua_pushinteger(state, static_cast<lua_Integer>(handle));
+
+            auto* const from = mod->running ? mod->running : mod->vm;
+            auto call = found->second.paused;
+            const auto of = found->second.of ? found->second.of : callback;
+            const bool offered = found->second.offered;
+            int arguments{};
+            if (!call.state) {
+                call = mod->routine(from);
+                if (!call.state)
+                    return IF_LIMIT_EXCEEDED;
+                lua_pushcfunction(call.state, callback_chunk);
+                lua_pushlightuserdata(call.state, mod);
+                lua_pushinteger(call.state, found->second.function);
+                lua_pushinteger(call.state, static_cast<lua_Integer>(handle));
+                lua_pushboolean(call.state, found->second.once);
+                lua_pushboolean(call.state, found->second.answers);
+                lua_pushboolean(call.state, offered);
+                arguments = 6;
+            }
+            if (found->second.once)
+                mod->callbacks.erase(found);
             const auto outer = std::exchange(mod->context, handle);
-            const int status = lua_pcall(state, 3, 0, 0);
+            auto* const around = std::exchange(mod->running, call.state);
+            int results{};
+            const int status = lua_resume(call.state, from, arguments, &results);
             mod->context = outer;
-            if (status == LUA_OK)
+            mod->running = around;
+            if (status == LUA_OK) {
+                mod->idle.push_back(call);
                 return IF_OK;
-            std::string line = "callback error: ";
-            line += lua_type(state, -1) == LUA_TSTRING ? lua_tostring(state, -1) : "an error that is no text";
-            lua_settop(state, top);
+            }
+            if (status == LUA_YIELD && mod->resume_later(call, of))
+                return IF_OK;
+            std::string line = offered ? "" : "callback error: ";
+            if (status == LUA_YIELD)
+                line += "infinifusion.wait: " + mod->call_error;
+            else
+                line += lua_type(call.state, -1) == LUA_TSTRING ? lua_tostring(call.state, -1)
+                                                                : "an error that is no text";
+            if (auto* const given = std::exchange(call_of(call.state), nullptr); given && given->tables) {
+                given->tables = false;
+                lua_pushnil(from);
+                lua_rawsetp(from, LUA_REGISTRYINDEX, given);
+            }
+            mod->end(call, from, true);
+            if (offered)
+                return mod->set(handle, "error", sdk::string(line)) ? IF_OK : IF_INTERNAL;
 
             found = mod->callbacks.find(callback);
-            if (found != mod->callbacks.end()) {
-                auto& entry = found->second;
-                const auto now = std::chrono::steady_clock::now();
-                if (entry.said == line || now < entry.next)
-                    return IF_INTERNAL;
-                entry.said = line;
-                entry.next = now + std::chrono::seconds(1);
-            }
+            auto& entry = found != mod->callbacks.end() ? found->second : mod->over;
+            const auto now = std::chrono::steady_clock::now();
+            if (entry.said == line || now < entry.next)
+                return IF_INTERNAL;
+            entry.said = line;
+            entry.next = now + std::chrono::seconds(1);
             mod->api.log(mod->owner, 2, span(line));
             return IF_INTERNAL;
         } catch (...) {
             return IF_INTERNAL;
         }
     }
-    static int callback_chunk(lua_State* state) {
-        auto* mod = static_cast<Impl*>(lua_touserdata(state, 1));
-        const auto handle = static_cast<IF_Context>(lua_tointeger(state, 3));
-        auto* call = static_cast<Call*>(lua_newuserdatauv(state, sizeof(Call), 2));
-        *call = {mod, handle};
-        luaL_setmetatable(state, call_type);
-        lua_newtable(state);
-        lua_pushvalue(state, 5);
-        lua_setiuservalue(state, 4, 1);
-        lua_newtable(state);
-        lua_pushvalue(state, 6);
-        lua_setiuservalue(state, 4, 2);
-        lua_rawgeti(state, LUA_REGISTRYINDEX, lua_tointeger(state, 2));
-        lua_pushvalue(state, 4);
-        lua_call(state, 1, 0);
+
+    static bool kept(lua_State* state, int given, int now) {
+        luaL_checkstack(state, 4, "too many tables in each other");
         lua_pushnil(state);
-        while (lua_next(state, 5)) {
-            const auto name = text_at(state, -2);
+        while (lua_next(state, given)) {
             lua_pushvalue(state, -2);
-            lua_rawget(state, 6);
-            const auto before = text_at(state, -1);
-            if (!mod->changed(state, -2, {before.data, before.length}) ||
-                (!mod->json.empty() && !mod->set(handle, {name.data, name.length}, sdk::json(mod->json))))
-                return luaL_error(state, "%s, changed in place: %s", name.data, mod->call_error.c_str());
+            lua_rawget(state, now);
+            const int top = lua_gettop(state);
+            if (!lua_rawequal(state, top - 1, top) &&
+                !(lua_istable(state, top - 1) && lua_istable(state, top) && kept(state, top - 1, top)))
+                return false;
             lua_pop(state, 2);
         }
+        return true;
+    }
+
+    static int callback_chunk(lua_State* state) {
+        auto* mod = static_cast<Impl*>(lua_touserdata(state, 1));
+        const int function = static_cast<int>(lua_tointeger(state, 2));
+        auto* call = static_cast<Call*>(lua_newuserdatauv(state, sizeof(Call), 2));
+        *call = {mod, static_cast<IF_Context>(lua_tointeger(state, 3)), false, lua_toboolean(state, 5) != 0,
+                 lua_toboolean(state, 6) != 0};
+        luaL_setmetatable(state, call_type);
+        call_of(state) = call;
+        lua_rawgeti(state, LUA_REGISTRYINDEX, function);
+        if (lua_toboolean(state, 4))
+            luaL_unref(state, LUA_REGISTRYINDEX, function);
+        if (call->offered) {
+            if (!mod->get(call->handle, "arguments"))
+                return luaL_error(state, "%s", mod->call_error.c_str());
+            lua_call(state, push_list(state, *mod->parsed->array()), LUA_MULTRET);
+            if (!mod->to_json(state, 8, lua_gettop(state), true, "result") ||
+                !mod->set(call->handle, "results", sdk::json(mod->json)))
+                return luaL_error(state, "%s", mod->call_error.c_str());
+            lua_settop(state, 7);
+            return callback_over(state, LUA_OK, 0);
+        }
+        lua_pushvalue(state, 7);
+        lua_callk(state, 1, 0, 0, callback_over);
+        return callback_over(state, LUA_OK, 0);
+    }
+    static int callback_over(lua_State* state, int, lua_KContext) {
+        write_back(state);
         return 0;
+    }
+
+    static void write_back(lua_State* state) {
+        auto* const call = std::exchange(call_of(state), nullptr);
+        if (!call || !call->tables)
+            return;
+        auto* const mod = call->mod;
+        call->tables = false;
+        luaL_checkstack(state, 12, "the call's tables");
+        const int base = lua_gettop(state);
+        lua_rawgetp(state, LUA_REGISTRYINDEX, call);
+        lua_pushnil(state);
+        lua_rawsetp(state, LUA_REGISTRYINDEX, call);
+        lua_getiuservalue(state, base + 1, 1);
+        lua_getiuservalue(state, base + 1, 2);
+        lua_pushnil(state);
+        while (lua_next(state, base + 2)) {
+            const auto name = text_at(state, -2);
+            lua_pushvalue(state, -2);
+            lua_rawget(state, base + 3);
+            const auto before = text_at(state, -1);
+            if (!mod->changed(state, -2, {before.data, before.length}) ||
+                (!mod->json.empty() &&
+                 !mod->set(call->handle, {name.data, name.length}, sdk::json(mod->json)))) {
+                lua_pushlstring(state, mod->call_error.data(), mod->call_error.size());
+
+                const bool read_only = !mod->set(call->handle, {name.data, name.length},
+                                                 sdk::json({before.data, before.length}));
+                push_json(state, *json::parse({before.data, before.length}).value);
+                const int top = lua_gettop(state);
+                if (!read_only || !kept(state, top, top - 3))
+                    luaL_error(state, "%s, changed in place: %s", name.data,
+                               read_only ? mod->call_error.c_str() : lua_tostring(state, top - 1));
+                lua_pop(state, 2);
+            }
+            lua_pop(state, 2);
+        }
+        lua_settop(state, base);
+    }
+
+    static int push_list(lua_State* state, const json::Value::Array& values) {
+        luaL_checkstack(state, static_cast<int>(std::min<size_t>(values.size(), INT_MAX)), "too many values");
+        for (const auto& value : values)
+            push_json(state, value);
+        return static_cast<int>(values.size());
     }
 
     static void push_reply(lua_State* state, Impl* mod) {
@@ -744,9 +1012,13 @@ struct LuaMod::Impl {
         luaL_checktype(state, 2, LUA_TSTRING);
         const auto name = text_at(state, 2);
         lua_getiuservalue(state, 1, 1);
-        lua_pushvalue(state, 2);
-        if (lua_rawget(state, 3) != LUA_TNIL)
-            return 1;
+        if (call->tables) {
+            lua_pushvalue(state, 2);
+            if (lua_rawget(state, 3) != LUA_TNIL)
+                return 1;
+            lua_pop(state, 1);
+        }
+        lua_pushnil(state);
         if (!call->mod->get(call->handle, {name.data, name.length}))
             return luaL_error(state, "%s: %s", name.data, call->mod->call_error.c_str());
         push_reply(state, call->mod);
@@ -754,6 +1026,17 @@ struct LuaMod::Impl {
             return 1;
         if (!call->mod->to_json(state, 5, 5, false, "the value"))
             return luaL_error(state, "%s: %s", name.data, call->mod->call_error.c_str());
+        if (!call->tables) {
+            for (int which = 1; which <= 2; ++which) {
+                lua_newtable(state);
+                lua_setiuservalue(state, 1, which);
+            }
+            lua_pushvalue(state, 1);
+            lua_rawsetp(state, LUA_REGISTRYINDEX, call);
+            call->tables = true;
+            lua_getiuservalue(state, 1, 1);
+            lua_replace(state, 3);
+        }
         lua_getiuservalue(state, 1, 2);
         lua_pushvalue(state, 2);
         lua_pushlstring(state, call->mod->json.data(), call->mod->json.size());
@@ -793,10 +1076,12 @@ struct LuaMod::Impl {
         }
         if (!mod->set(call->handle, {name.data, name.length}, value))
             return luaL_error(state, "%s: %s", name.data, mod->call_error.c_str());
-        lua_getiuservalue(state, 1, 1);
-        lua_pushvalue(state, 2);
-        lua_pushnil(state);
-        lua_rawset(state, -3);
+        if (call->tables) {
+            lua_getiuservalue(state, 1, 1);
+            lua_pushvalue(state, 2);
+            lua_pushnil(state);
+            lua_rawset(state, -3);
+        }
         return 0;
     }
 
@@ -806,11 +1091,11 @@ struct LuaMod::Impl {
     }
 
     static int call_function(lua_State* state, Impl* mod, IF_String object, IF_String function, int first,
-                             const char* what) {
+                             const char* what, bool offered = false) {
         in_callback(state, mod, what);
         IF_InvokeSpec spec{};
         spec.size = sizeof(spec);
-        spec.target.provider = {"unreal.object", 13};
+        spec.target.provider = sdk::text(offered ? mod_service : "unreal.object");
         spec.target.object_path = object;
         spec.function = function;
         if (!mod->to_json(state, first, lua_gettop(state), true, "argument") ||
@@ -820,6 +1105,8 @@ struct LuaMod::Impl {
             }))
             return luaL_error(state, "%s: %s", what, mod->call_error.c_str());
         const auto* outputs = mod->parsed->find("outputs");
+        if (outputs && outputs->array())
+            return push_list(state, *outputs->array());
         const auto* values = outputs ? outputs->object() : nullptr;
         if (!values)
             return 0;
@@ -830,23 +1117,44 @@ struct LuaMod::Impl {
     }
 
     static int function_call(lua_State* state) {
-        auto* mod = static_cast<Function*>(luaL_checkudata(state, 1, function_type))->mod;
+        const auto called = *static_cast<Function*>(luaL_checkudata(state, 1, function_type));
         for (int value = 1; value <= 3; ++value) {
             lua_getiuservalue(state, 1, value);
             lua_insert(state, value + 1);
         }
-        return call_function(state, mod, text_at(state, 2), text_at(state, 3), 5, lua_tostring(state, 4));
+        return call_function(state, called.mod, text_at(state, 2), text_at(state, 3), 5,
+                             lua_tostring(state, 4), called.offered);
     }
     static int function_index(lua_State* state) {
-        auto* mod = static_cast<Function*>(luaL_checkudata(state, 1, function_type))->mod;
+        const auto watched = *static_cast<Function*>(luaL_checkudata(state, 1, function_type));
         lua_getiuservalue(state, 1, 3);
         if (lua_type(state, 2) != LUA_TSTRING || std::strcmp(lua_tostring(state, 2), "on"))
             return luaL_error(state,
                               "%s is a function: call it, or watch it with on(\"pre\" or \"post\", fn)",
                               lua_tostring(state, 3));
-        lua_pushlightuserdata(state, mod);
+        lua_pushlightuserdata(state, watched.mod);
         lua_insert(state, 3);
-        lua_pushcclosure(state, on_function, 2);
+        lua_pushboolean(state, watched.offered);
+        lua_pushcclosure(state, on_function, 3);
+        return 1;
+    }
+
+    static int other_mod(lua_State* state) {
+        auto* mod = upvalue(state);
+        if (lua_type(state, 1) != LUA_TSTRING)
+            return luaL_error(state, "infinifusion.mod takes the id of a mod");
+        const auto id = text_at(state, 1);
+        bool named{};
+        if (!mod->attempt([&] {
+                named = std::ranges::find(mod->mods, core::name_key({id.data, id.length})) != mod->mods.end();
+            }))
+            return luaL_error(state, "infinifusion.mod: %s", mod->call_error.c_str());
+        if (!named)
+            return luaL_error(state,
+                              "infinifusion.mod: write %s into mod.json, so that it is there: "
+                              "\"needs\": { \"%s\": \"0\" }, with the lowest version that does",
+                              id.data, id.data);
+        push_name(state, mod, Members::offered, id.data);
         return 1;
     }
 
@@ -907,9 +1215,56 @@ struct LuaMod::Impl {
     }
 
     static int unit_get(lua_State* state) {
-        luaL_checkstring(state, 1);
-        in_callback(state, upvalue(state), "smtvv.unit.get");
+        auto* mod = upvalue(state);
+        in_callback(state, mod, "smtvv.unit.get");
+        if (lua_istable(state, 1)) {
+            if (!mod->to_json(state, 1, 1, false, "the unit"))
+                return luaL_error(state, "smtvv.unit.get: %s", mod->call_error.c_str());
+            lua_pushlstring(state, mod->json.data(), mod->json.size());
+            lua_replace(state, 1);
+        } else
+            luaL_checkstring(state, 1);
         return read_value(state, {"smtvv.unit", 10}, text_at(state, 1));
+    }
+
+    static int battle_act(lua_State* state) {
+        auto* mod = upvalue(state);
+        if (!lua_istable(state, 1))
+            return luaL_error(state, "smtvv.battle.act takes { unit = ..., skill = ..., targets = ... }");
+        in_callback(state, mod, "smtvv.battle.act");
+        if (!mod->to_json(state, 1, 1, false, "the action") || !mod->act("smtvv.battle.act"))
+            return luaL_error(state, "smtvv.battle.act: %s", mod->call_error.c_str());
+        return 0;
+    }
+
+    static int save_get(lua_State* state) {
+        luaL_checkstring(state, 1);
+        in_callback(state, upvalue(state), "infinifusion.save.get");
+        return read_value(state, {"infinifusion.save", 17}, text_at(state, 1));
+    }
+
+    static int save_set(lua_State* state) {
+        auto* mod = upvalue(state);
+        const auto name = text_at(state, 1);
+        luaL_checkstring(state, 1);
+        in_callback(state, mod, "infinifusion.save.set");
+        lua_settop(state, 2);
+        if (!mod->to_json(state, 2, 2, false, "the value") || !mod->attempt([&] {
+                mod->json =
+                    "{\"name\":" + json::quote({name.data, name.length}) + ",\"value\":" + mod->json + "}";
+            }) ||
+            !mod->act("infinifusion.save.set"))
+            return luaL_error(state, "infinifusion.save.set: %s", mod->call_error.c_str());
+        return 0;
+    }
+
+    static int on_lasting(lua_State* state) {
+        const char* point = lua_tostring(state, lua_upvalueindex(2));
+        const char* when = lua_type(state, 1) == LUA_TSTRING ? lua_tostring(state, 1) : "";
+        if (std::strcmp(when, "pre") && std::strcmp(when, "post"))
+            return luaL_error(state, "%s.on takes \"pre\" or \"post\", then a function", point);
+        return watch(state, upvalue(state), lua_pushfstring(state, "%s.%s", point, when), {"", 0}, 2,
+                     lua_pushfstring(state, "%s.on", point));
     }
 
     static int object_find(lua_State* state) {
@@ -982,6 +1337,34 @@ struct LuaMod::Impl {
             return luaL_error(state, "log: the host failed with an exception");
         return 0;
     }
+
+    static int id(lua_State* state) {
+        auto* mod = upvalue(state);
+        if (lua_type(state, 1) != LUA_TSTRING)
+            return luaL_error(state, "infinifusion.id takes the name the mod gave");
+        const auto label = text_at(state, 1);
+        uint64_t number{};
+        if (!mod->attempt([&] { number = sdk::id(&mod->api, mod->owner, {label.data, label.length}); }))
+            return luaL_error(state, "infinifusion.id: %s", mod->call_error.c_str());
+        lua_pushinteger(state, static_cast<lua_Integer>(number));
+        return 1;
+    }
+
+    static int setting_get(lua_State* state) {
+        auto* mod = upvalue(state);
+        if (lua_type(state, 1) != LUA_TSTRING)
+            return luaL_error(state, "infinifusion.setting.get takes the name of a setting");
+        const auto name = text_at(state, 1);
+        if (!mod->attempt([&] {
+                const auto value = sdk::setting(&mod->api, mod->owner, {name.data, name.length}).json();
+                mod->parsed = std::move(json::parse(value).value);
+                if (!mod->context)
+                    mod->asked.insert_or_assign({name.data, name.length}, value);
+            }))
+            return luaL_error(state, "infinifusion.setting.get: %s", mod->call_error.c_str());
+        push_json(state, *mod->parsed);
+        return 1;
+    }
     static int supports(lua_State* state) {
         lua_pushboolean(state, upvalue(state)->supported(luaL_checkstring(state, 1)));
         return 1;
@@ -999,6 +1382,77 @@ struct LuaMod::Impl {
         lua_insert(state, 1);
         lua_call(state, 2, 1);
         return 1;
+    }
+
+    static int require(lua_State* state) {
+        if (lua_type(state, 1) != LUA_TSTRING)
+            return luaL_error(state, "require takes the name of a file, such as \"tables\"");
+        const char* name = lua_tostring(state, 1);
+        const int files = lua_upvalueindex(1), values = lua_upvalueindex(2);
+        lua_settop(state, 1);
+        lua_pushvalue(state, 1);
+        if (lua_rawget(state, values) != LUA_TNIL) {
+            if (lua_touserdata(state, 2) == &null_value)
+                return luaL_error(
+                    state, "require: \"%s\" is not finished; it needs this file, and this file it", name);
+            return 1;
+        }
+        lua_pushvalue(state, 1);
+        if (lua_rawget(state, files) == LUA_TNIL) {
+            lua_rawgeti(state, files, 1);
+            lua_replace(state, 2);
+            const auto count = static_cast<lua_Integer>(lua_rawlen(state, 2));
+            luaL_Buffer known;
+            luaL_buffinit(state, &known);
+            for (lua_Integer index = 1; index <= count; ++index) {
+                if (index > 1)
+                    luaL_addstring(&known, ", ");
+                lua_rawgeti(state, 2, index);
+                luaL_addvalue(&known);
+            }
+            luaL_pushresult(&known);
+            const char* names = lua_tostring(state, -1);
+            return luaL_error(state,
+                              *names ? "require: this mod has no file \"%s\"; it has %s"
+                                     : "require: this mod has no file \"%s\", only main.lua",
+                              name, names);
+        }
+        lua_pushvalue(state, 1);
+        lua_pushlightuserdata(state, const_cast<char*>(&null_value));
+        lua_rawset(state, values);
+        lua_pushvalue(state, 1);
+        const bool failed = lua_pcall(state, 1, 1, 0) != LUA_OK;
+        lua_pushvalue(state, 1);
+        if (failed)
+            lua_pushnil(state);
+        else if (lua_isnil(state, 3)) {
+            lua_pushboolean(state, 1);
+            lua_copy(state, -1, 3);
+        } else
+            lua_pushvalue(state, 3);
+        lua_rawset(state, values);
+        return failed ? lua_error(state) : 1;
+    }
+
+    static void compile(lua_State* state, const Impl* mod) {
+        std::string_view text(mod->source, mod->source_size);
+        if (text.starts_with("\xEF\xBB\xBF"))
+            text.remove_prefix(3);
+        if (luaL_loadbufferx(state, text.data(), text.size(), mod->chunk, "t") != LUA_OK)
+            lua_error(state);
+    }
+    static int add_chunk(lua_State* state) {
+        auto* mod = static_cast<Impl*>(lua_touserdata(state, 1));
+        lua_rawgeti(state, LUA_REGISTRYINDEX, mod->files_ref);
+        if (lua_getfield(state, 2, mod->file) != LUA_TNIL)
+            return luaL_error(state, "%s: another file has the name %s for require too", mod->chunk + 1,
+                              mod->file);
+        compile(state, mod);
+        lua_setfield(state, 2, mod->file);
+        lua_rawgeti(state, 2, 1);
+        lua_pushstring(state, mod->file);
+        lua_rawseti(state, -2, static_cast<lua_Integer>(lua_rawlen(state, -2)) + 1);
+        return 0;
     }
     static int load_chunk(lua_State* state) {
         auto* mod = static_cast<Impl*>(lua_touserdata(state, 1));
@@ -1018,8 +1472,15 @@ struct LuaMod::Impl {
         lua_getglobal(state, "setmetatable");
         lua_pushcclosure(state, guarded_setmetatable, 1);
         lua_setglobal(state, "setmetatable");
-        if (luaL_loadbufferx(state, mod->source, mod->source_size, mod->chunk, "t") != LUA_OK)
-            return lua_error(state);
+        lua_newtable(state);
+        lua_newtable(state);
+        lua_rawseti(state, -2, 1);
+        lua_pushvalue(state, -1);
+        mod->files_ref = luaL_ref(state, LUA_REGISTRYINDEX);
+        lua_newtable(state);
+        lua_pushcclosure(state, require, 2);
+        lua_setglobal(state, "require");
+        compile(state, mod);
         mod->main_ref = luaL_ref(state, LUA_REGISTRYINDEX);
         return 0;
     }
@@ -1039,6 +1500,7 @@ struct LuaMod::Impl {
     static int initialize_chunk(lua_State* state) {
         auto* mod = static_cast<Impl*>(lua_touserdata(state, 1));
         static constexpr luaL_Reg none[] = {{nullptr, nullptr}};
+        static constexpr luaL_Reg dropped[] = {{"__gc", forget_definition}, {nullptr, nullptr}};
         static constexpr luaL_Reg definition[] = {{"replace", replace_definition},
                                                   {"remove", remove_definition},
                                                   {"state", state_of_definition},
@@ -1050,7 +1512,7 @@ struct LuaMod::Impl {
             {"__index", function_index}, {"__call", function_call}, {nullptr, nullptr}};
         static constexpr luaL_Reg call[] = {
             {"__index", call_index}, {"__newindex", call_newindex}, {nullptr, nullptr}};
-        new_type(state, definition_type, none, definition);
+        new_type(state, definition_type, dropped, definition);
         new_type(state, callback_type, none, callback);
         new_type(state, name_type, name, nullptr);
         new_type(state, function_type, function, nullptr);
@@ -1061,6 +1523,23 @@ struct LuaMod::Impl {
         push_name(state, mod, Members::listed, "smtvv.unit");
         add_member(state, mod, "get", unit_get);
         lua_setfield(state, -2, "unit");
+        push_name(state, mod, Members::listed, "smtvv.battle");
+        add_member(state, mod, "act", battle_act);
+        lua_getiuservalue(state, -1, 2);
+        for (const auto& [moment, point] :
+             {std::pair{"turn", "smtvv.battle.turn"}, std::pair{"unit_turn", "smtvv.battle.unit_turn"},
+              std::pair{"action", "smtvv.battle.action"}, std::pair{"start", "smtvv.battle.start"},
+              std::pair{"fall", "smtvv.battle.fall"}, std::pair{"place", "smtvv.battle.place"},
+              std::pair{"finish", "smtvv.battle.finish"}, std::pair{"enemy_ai", "smtvv.battle.enemy_ai"},
+              std::pair{"hit", "smtvv.battle.hit"}}) {
+            const bool lasting =
+                std::strstr(moment, "turn") || !std::strcmp(moment, "action") || !std::strcmp(moment, "hit");
+            push_name(state, mod, Members::listed, point);
+            add_member(state, mod, "on", lasting ? on_lasting : on_point);
+            lua_setfield(state, -2, moment);
+        }
+        lua_pop(state, 1);
+        lua_setfield(state, -2, "battle");
         lua_pop(state, 1);
         lua_setglobal(state, "smtvv");
 
@@ -1085,16 +1564,37 @@ struct LuaMod::Impl {
         lua_setglobal(state, "unreal");
 
         lua_newtable(state);
-        for (const luaL_Reg& entry : {luaL_Reg{"log", log}, luaL_Reg{"supports", supports}}) {
+        for (const luaL_Reg& entry :
+             {luaL_Reg{"id", id}, luaL_Reg{"log", log}, luaL_Reg{"supports", supports},
+              luaL_Reg{"wait", wait}, luaL_Reg{"offer", offer}, luaL_Reg{"mod", other_mod}}) {
             lua_pushlightuserdata(state, mod);
             lua_pushcclosure(state, entry.func, 1);
             lua_setfield(state, -2, entry.name);
+        }
+        for (const char* point : {after_point, every_point}) {
+            lua_pushlightuserdata(state, mod);
+            lua_pushstring(state, point);
+            lua_pushcclosure(state, timer, 2);
+            lua_setfield(state, -2, std::strrchr(point, '.') + 1);
         }
         lua_pushlightuserdata(state, const_cast<char*>(&null_value));
         lua_setfield(state, -2, "null");
         push_name(state, mod, Members::listed, "infinifusion.tick");
         add_member(state, mod, "on", on_point);
         lua_setfield(state, -2, "tick");
+        push_name(state, mod, Members::listed, "infinifusion.setting");
+        add_member(state, mod, "get", setting_get);
+        add_member(state, mod, "on", on_point);
+        lua_setfield(state, -2, "setting");
+        push_name(state, mod, Members::listed, "infinifusion.save");
+        add_member(state, mod, "get", save_get);
+        add_member(state, mod, "set", save_set);
+        lua_getiuservalue(state, -1, 2);
+        push_name(state, mod, Members::listed, "infinifusion.save.loaded");
+        add_member(state, mod, "on", on_point);
+        lua_setfield(state, -2, "loaded");
+        lua_pop(state, 1);
+        lua_setfield(state, -2, "save");
         lua_setglobal(state, "infinifusion");
 
         lua_settop(state, 0);
@@ -1137,7 +1637,23 @@ bool LuaMod::load(std::string_view source, std::string_view chunk_name) {
         return impl_->fail("not enough memory for main.lua");
     }
 }
-bool LuaMod::initialize(const IF_Api& api, IF_Owner owner) {
+bool LuaMod::add(std::string_view name, std::string_view source, std::string_view chunk_name) {
+    try {
+        if (!impl_->loaded || impl_->failed || impl_->attempted)
+            return impl_->fail("a script's other files come after main.lua and before it runs");
+        const std::string file(name), chunk(chunk_name);
+        impl_->source = source.data();
+        impl_->source_size = source.size();
+        impl_->chunk = chunk.c_str();
+        impl_->file = file.c_str();
+        const bool added = impl_->invoke(Impl::add_chunk);
+        impl_->source = impl_->chunk = impl_->file = nullptr;
+        return added;
+    } catch (...) {
+        return impl_->fail("not enough memory for the script's files");
+    }
+}
+bool LuaMod::initialize(const IF_Api& api, IF_Owner owner, std::vector<std::string> mods) {
     try {
         std::scoped_lock lock(impl_->mutex);
         if (!impl_->loaded || impl_->failed || impl_->attempted)
@@ -1147,7 +1663,10 @@ bool LuaMod::initialize(const IF_Api& api, IF_Owner owner) {
             return impl_->fail("the host's API is another version");
         impl_->api = api;
         impl_->owner = owner;
-        impl_->definitions.emplace(&impl_->api, owner);
+        impl_->mods = std::move(mods);
+        impl_->definitions.emplace(&impl_->api, owner, [impl = impl_.get()](IF_Callback function) {
+            Impl::drop(impl->vm, impl, function);
+        });
         if (!impl_->invoke(Impl::initialize_chunk))
             return false;
         impl_->initialized = true;
@@ -1156,6 +1675,22 @@ bool LuaMod::initialize(const IF_Api& api, IF_Owner owner) {
     } catch (...) {
         return impl_->fail("the host failed with an exception");
     }
+}
+bool LuaMod::outdated() {
+    std::scoped_lock lock(impl_->mutex);
+    if (!impl_->initialized || impl_->failed)
+        return false;
+    bool changed{};
+    for (auto& [name, value] : impl_->asked)
+        try {
+            auto now = sdk::setting(&impl_->api, impl_->owner, name).json();
+            changed |= now != value;
+            value = std::move(now);
+        } catch (const sdk::Error&) {
+            changed |= !std::exchange(value, {}).empty();
+        }
+    return changed &&
+           std::ranges::none_of(impl_->callbacks, [](const auto& entry) { return entry.second.settings; });
 }
 bool LuaMod::poll() {
     try {

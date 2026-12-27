@@ -12,7 +12,7 @@ ApiRuntime::ApiRuntime(std::uint8_t* image, std::uint64_t game_thread, bool scri
     : objects(std::make_shared<ObjectAccess>(image, game_thread, script_bodies)),
       module_loader(platform::make_native_module_loader()) {
     attach_engine(objects, make_value_operations(image, game_thread),
-                  make_engine_allocator(image, game_thread), make_object_serial_operation(image, game_thread),
+                  make_engine_allocator(image, game_thread), make_object_operations(image, game_thread),
                   make_function_dispatcher(image), log_line);
 }
 

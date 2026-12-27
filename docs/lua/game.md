@@ -1,6 +1,6 @@
 # Ask, change, call, watch
 
-A script can do four things with the game. This page has the usual way to do each one; the exact rules are in the
+A script can do a few things with the game. This page has the usual way to do each one; the exact rules are in the
 [reference](../REFERENCE.md#lua).
 
 | You want to | Write | Where |
@@ -9,11 +9,13 @@ A script can do four things with the game. This page has the usual way to do eac
 | [Wait for something](#wait-for-something) | `something.on(function(call) ... end)` | Anywhere |
 | [Call a function of the game](#call-a-function-of-the-game) | `smtvv.item_data.ItemGetNum(1)` | Only inside an `on` |
 | [Read an object](#read-an-object) | `unreal.object.get(path, "Name")` | Only inside an `on` |
+| [Remember something](#remember-something) | `infinifusion.save.set("wins", 3)` | Only inside an `on` |
+| [Work with other mods](#work-with-other-mods) | `infinifusion.mod("author.crests").give(...)` | Only inside an `on` |
 
 ## Change data
 
-Every service from the JSON side is a function: `unreal.object`, `unreal.data_table`, `unreal.console_variable`, `unreal.material`,
-`smtvv.script_message`, `smtvv.tbcr`, `smtvv.unit_cap`, `smtvv.event_script`, `smtvv.event_flag`. In Lua you can keep what it returns and change your mind later:
+Every service from the JSON side is a function, with the same name: `unreal.data_table`, `smtvv.tbcr`, `smtvv.skill_data`,
+`unreal.widget` and [all the others](../REFERENCE.md#definition-services). In Lua you can keep what it returns and change your mind later:
 
 ```lua
 local bloom = unreal.console_variable { name = "r.BloomQuality", value = 0 }
@@ -58,6 +60,9 @@ it again. See [when a change shows](../concepts/manifest.md#when-a-change-shows)
 | Write | Your function runs |
 | --- | --- |
 | `infinifusion.tick.on(fn)` | In every frame |
+| `infinifusion.every(1, fn)`, `infinifusion.after(5, fn)` | Every second, or once in five seconds: [Later](timing.md#later) |
+| `smtvv.battle.hit.on("post", fn)` and more | At each moment of a battle: [Battles](battles.md) |
+| `infinifusion.save.loaded.on(fn)` | When a save was loaded or a new game began |
 | `smtvv.<library>.<Function>.on("post", fn)` | After each call of that game function. `"pre"` is before it |
 | `unreal.class("/Game/...").<Function>.on("post", fn)` | The same, for a Blueprint's function |
 | `smtvv.unit_cap.on(fn)` | When the game works out the HP and MP limit of a party member |
@@ -134,8 +139,6 @@ These are good ones to wait for:
 
 | When | Function |
 | --- | --- |
-| A save was loaded | [`smtvv.game_data.RestoreActivityIDfromGameData`](../game/game_data.md#restoreactivityidfromgamedata) |
-| A new game begins | [`smtvv.game_data`](../game/game_data.md)`.InitNewGame`, `.InitRenewalNewGame` (Newborn), `.InitReincarnationNewGame` (Reborn), `.InitCreationNewGame` (Godborn) |
 | The game hands out an item | [`smtvv.item_data.ItemGet`](../game/item_data.md#itemget) |
 | A flag is set or cleared | [`smtvv.event_flag.SetEventFlag`](../game/event_flag.md#seteventflag) |
 | A Miracle is learned | [`smtvv.god_parameter.GodParameterSkillLearning`](../game/god_parameter.md#godparameterskilllearning) |
@@ -170,7 +173,7 @@ end)
 | `unreal.object.find { class = "/Script/UMG.Image" }` | The paths of all loaded objects of a class |
 | `unreal.console_variable.get("r.BloomQuality")` | The value of a console variable |
 | `unreal.material.get(actor)` | The [materials](../REFERENCE.md#unrealmaterial) an actor shows, with all their parameters |
-| `smtvv.unit.get("E_PLAYER_NAHOBINO")` | A [unit of the party](../REFERENCE.md#a-unit-of-the-party) as it is now: HP, MP, whether it fights, its actor |
+| `smtvv.unit.get("E_PLAYER_NAHOBINO")` | A [unit](../REFERENCE.md#a-unit) as it is now, an enemy too: name, level, HP, skills, affinities, ailments, its actor |
 
 An object that is not loaded is an error. `pcall`, as above, lets the script go on.
 
@@ -185,6 +188,45 @@ infinifusion.tick.on(function()
     local settings = unreal.gameplay_statics.GetAllActorsOfClass("/Script/Engine.WorldSettings")
 end)
 ```
+
+## Remember something
+
+A variable of your script is gone when the game closes. What belongs to this playthrough goes into the player's save:
+
+```lua
+smtvv.battle.finish.on(function(battle)
+    if battle.result == "E_BTL_END_ENEMY_0" then -- All enemies fell.
+        infinifusion.save.set("wins", (infinifusion.save.get("wins") or 0) + 1)
+    end
+end)
+```
+
+It is saved when the player saves, and an older save brings back what was there then. Names are your own: another mod's `wins` is
+another one. More: [the player's save](../REFERENCE.md#the-players-save).
+
+What the player should choose, such as a difficulty, is [a setting](../REFERENCE.md#infinifusionsetting).
+
+## Work with other mods
+
+A mod can offer functions to others. This one, `example.notice`, shows a text on the screen for whoever asks:
+
+```lua
+infinifusion.offer("show", function(text) -- What it does with the text.
+end)
+```
+
+Another mod calls it by the first one's `id`, and says in its `mod.json` that it [needs](../concepts/manifest.md#a-mod-that-needs-another)
+it:
+
+```lua
+infinifusion.save.loaded.on(function()
+    infinifusion.mod("example.notice").show("Welcome back")
+end)
+```
+
+Two whole mods to try: [notice](https://github.com/mugenrei/infinifusion/tree/master/plugins/examples/lua/notice), and
+[map-notice](https://github.com/mugenrei/infinifusion/tree/master/plugins/examples/lua/map-notice), which uses it.
+The rules: [functions for other mods](../REFERENCE.md#functions-for-other-mods).
 
 ## Values
 

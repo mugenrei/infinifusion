@@ -122,7 +122,7 @@ auto ObjectInspectionProvider::observe(void* object, const core::PropertyPath& q
          (query.segments.size() != 2 || query.segments[1].kind != (named ? Kind::Field : Kind::Index))))
         fail(Code::InvalidArgument, "inspection query requires one explicit index");
     auto index = singleton || named ? 0u : query.segments[1].index;
-    const auto selection = named ? query.segments[1].field : std::string{};
+    const auto selection = named ? query.segments[1].field : core::SharedText{};
     Observation out;
     const auto registry = bindings_.registry();
     if (!registry)
@@ -143,7 +143,7 @@ auto ObjectInspectionProvider::observe(void* object, const core::PropertyPath& q
                     ",\"super\":" + path(out, classes.size() > 1 ? classes[1] : nullptr) +
                     ",\"flags\":" + std::to_string(flags) +
                     ",\"class_default_object\":" + (flags & object_flag::class_default ? "true" : "false") +
-                    ",\"archetype\":" + (flags & 0x20u ? "true" : "false") +
+                    ",\"archetype\":" + (flags & object_flag::archetype ? "true" : "false") +
                     ",\"default_subobject\":" + (flags & object_flag::default_subobject ? "true" : "false") +
                     ",\"is_class\":" + (class_target ? "true" : "false") +
                     ",\"is_blueprint_generated_class\":" +

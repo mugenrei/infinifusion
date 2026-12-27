@@ -43,7 +43,10 @@ struct ClientPaths {
     std::filesystem::path capture_directory;
 
     std::filesystem::path ids_file;
+    std::filesystem::path settings_file;
 };
+
+std::string decode_text(std::string_view bytes);
 
 core::Result<ClientSettings> decode_client_settings(std::string_view bytes, const ClientSettings& defaults);
 

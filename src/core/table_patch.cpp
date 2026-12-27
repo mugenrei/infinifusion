@@ -2,7 +2,7 @@
 #include "core/field_name.hpp"
 #include "core/path_identity.hpp"
 #include <algorithm>
-#include <limits>
+#include <charconv>
 #include <stdexcept>
 
 namespace infinifusion::core {
@@ -66,10 +66,15 @@ bool object_path(std::string_view text) {
                c == '|' || c == ',' || c == '=';
     });
 }
-bool operation(std::string_view text) {
-    return text == "upsert" || text == "remove" || (text.starts_with("clone:") && name(text.substr(6)));
+
+bool position(std::string_view text) {
+    std::int32_t value{};
+    const auto read = std::from_chars(text.data(), text.data() + text.size(), value);
+    return read.ec == std::errc{} && read.ptr == text.data() + text.size() && value >= 0;
 }
 bool place(std::string_view text) {
+    if (position(text))
+        return true;
     const auto colon = text.find(':');
     return colon != text.npos && (text.substr(0, colon) == "before" || text.substr(0, colon) == "after") &&
            name(text.substr(colon + 1));
@@ -83,6 +88,26 @@ std::vector<std::string> lines(std::string_view text) {
     }
     return out;
 }
+
+constexpr std::string_view or_nothing = "or nothing", or_new = "or new", only_new = "if new";
+bool from(std::string_view text) {
+    const auto all = lines(text);
+    if (all.empty())
+        return false;
+    const std::string_view first = all.front();
+    const bool named = first.starts_with("clone:") && name(first.substr(6));
+    if (first != "clone" && !named)
+        return all.size() == 1 && first.starts_with("line:") && position(first.substr(5));
+    const auto fields = std::count_if(all.begin() + 1, all.end(), [](std::string_view line) {
+        return line.find('\t') != line.npos && line.front() != '\t';
+    });
+    const auto others = std::count_if(all.begin() + 1, all.end(), [](std::string_view line) {
+        return line == or_nothing || line == or_new;
+    });
+    const auto once = std::count(all.begin() + 1, all.end(), only_new);
+    return others <= 1 && once <= 1 &&
+           fields + others + once + 1 == static_cast<std::ptrdiff_t>(all.size()) && named == !fields;
+}
 bool needs(std::string_view text) {
     const auto all = lines(text);
     return !all.empty() && std::all_of(all.begin(), all.end(), [](std::string_view line) {
@@ -90,49 +115,24 @@ bool needs(std::string_view text) {
     });
 }
 bool valid(std::string_view property, std::string_view text) {
-    return utf8(text) && (property != "Operation" || operation(text)) &&
-           (property != "Place" || place(text)) && (property != "Needs" || needs(text));
+    return utf8(text) && (property != "Operation" || text == "upsert" || text == "remove") &&
+           (property != "From" || from(text)) && (property != "Place" || place(text)) &&
+           (property != "Needs" || needs(text));
 }
 Result<std::string> property(const PropertyPath& path) {
     auto parsed = PropertyPath::parse(path.string());
     if (!parsed || parsed->segments != path.segments || !utf8(path.string()))
         return make_error(ErrorCode::InvalidArgument, "Malformed table definition property");
-    if (path.segments.size() == 1 && (path.segments[0].field == "Operation" ||
-                                      path.segments[0].field == "Place" || path.segments[0].field == "Needs"))
-        return path.string();
+    if (path.segments.size() == 1)
+        for (const auto* known : {"Operation", "From", "Place", "Needs"})
+            if (path.segments[0].field == known)
+                return path.string();
     if (path.segments.size() == 2 &&
         (path.segments[0].field == "Fields" || path.segments[0].field == "ExpectedFields") &&
         path.segments[1].kind == PathSegment::Kind::Field)
         return path.string();
-    return make_error(ErrorCode::PathNotFound, "Table definition requires Operation, Place, Needs, "
+    return make_error(ErrorCode::PathNotFound, "Table definition requires Operation, From, Place, Needs, "
                                                "Fields.<rootfield> or ExpectedFields.<rootfield>");
-}
-struct Payload {
-    std::string guard, text;
-};
-Result<Payload> payload(std::span<const std::uint8_t> bytes, std::string_view property) {
-    if (bytes.empty())
-        return make_error(ErrorCode::NotFound, "Table definition is inactive");
-    if (bytes.size() < TablePatchProvider::payload_header_bytes)
-        return make_error(ErrorCode::InvalidArgument, "Truncated table definition payload header");
-    if (bytes[0] != 1)
-        return make_error(ErrorCode::InvalidArgument, "Invalid table definition active marker");
-    const auto length_at = [&](std::size_t offset) {
-        return std::uint32_t(bytes[offset]) | (std::uint32_t(bytes[offset + 1]) << 8) |
-               (std::uint32_t(bytes[offset + 2]) << 16) | (std::uint32_t(bytes[offset + 3]) << 24);
-    };
-    const auto guard_length = length_at(1), length = length_at(5);
-    const auto payload_length = bytes.size() - TablePatchProvider::payload_header_bytes;
-    if (guard_length > payload_length || length != payload_length - guard_length)
-        return make_error(ErrorCode::InvalidArgument,
-                          "Table definition length prefix does not match payload size");
-    const auto guard_at = TablePatchProvider::payload_header_bytes;
-    const auto text_at = guard_at + static_cast<std::size_t>(guard_length);
-    Payload result{{bytes.begin() + guard_at, bytes.begin() + text_at},
-                   {bytes.begin() + text_at, bytes.end()}};
-    if ((!result.guard.empty() && !object_path(result.guard)) || !valid(property, result.text))
-        return make_error(ErrorCode::InvalidArgument, "Invalid table definition text");
-    return result;
 }
 std::string part(std::string_view value) {
     return std::to_string(value.size()) + ':' + std::string(value);
@@ -148,6 +148,36 @@ std::string field_identity(std::string_view property) {
     return name_key(std::string(property.substr(0, dot + 1)) +
                     std::string(authored_field_name(property.substr(dot + 1))));
 }
+
+TablePatchProvider::Definition joined(std::vector<TablePatchProvider::Definition> parts) {
+    auto row = parts.size() > 1 ? parts.front() : std::move(parts.front());
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        const auto& part = parts[i];
+        if (part.operation != "upsert" && row.operation != "remove") {
+            row.operation = part.operation;
+            row.from_fields = part.from_fields;
+            row.missing = part.missing;
+            row.if_new = part.if_new;
+        }
+        if (!part.place.empty())
+            row.place = part.place;
+        if (!part.needs.empty())
+            row.needs = part.needs;
+        row.fields.insert(part.fields.begin(), part.fields.end());
+        for (const auto& guard : part.guards)
+            if (std::find(row.guards.begin(), row.guards.end(), guard) == row.guards.end())
+                row.guards.push_back(guard);
+    }
+    std::sort(row.guards.begin(), row.guards.end());
+    if (!row.guards.empty())
+        row.struct_guard = row.guards.front();
+    if (parts.size() > 1) {
+        row.expected_fields.clear();
+        row.mod.clear();
+        row.parts = std::move(parts);
+    }
+    return row;
+}
 }
 bool TablePatchProvider::valid_asset(std::string_view text) {
     return object_path(text);
@@ -158,11 +188,84 @@ bool TablePatchProvider::valid_row(std::string_view text) {
 std::string TablePatchProvider::field_key(std::string_view field) {
     return field_identity("Fields." + std::string(field));
 }
+std::string TablePatchProvider::copy(const std::string& from,
+                                     const std::map<std::string, std::string>& fields, Missing missing,
+                                     bool if_new) {
+    auto text = from.empty() ? std::string("clone") : "clone:" + from;
+    if (missing != Missing::Refused)
+        text += '\n' + std::string(missing == Missing::New ? or_new : or_nothing);
+    if (if_new)
+        text += '\n' + std::string(only_new);
+    for (const auto& [field, value] : fields)
+        text += '\n' + field + '\t' + value;
+    return text;
+}
+std::vector<TablePatchProvider::Definition>
+TablePatchProvider::Definition::copies(const std::vector<std::string>& rows,
+                                       const std::function<bool(const std::string&)>& taken) const {
+    std::vector<Definition> made;
+    std::size_t number = 1;
+    for (const auto& from : rows) {
+        auto& one = made.emplace_back(*this);
+        one.starts("clone:" + from);
+        if (made.size() == 1)
+            continue;
+        do
+            one.row = row + '_' + std::to_string(++number);
+        while (taken(one.row));
+        if (!place.empty())
+            one.place = "after:" + made[made.size() - 2].row;
+        for (auto& part : one.parts) {
+            part.row = one.row;
+            if (!part.place.empty())
+                part.place = one.place;
+        }
+    }
+    if (made.empty() && missing == Missing::New)
+        made.emplace_back(*this).starts("upsert");
+    return made;
+}
+void TablePatchProvider::Definition::starts(const std::string& now) {
+    for (auto& part : parts)
+        if (part.operation == operation)
+            part.operation = now;
+    operation = now;
+}
+std::optional<TablePatchProvider::Definition> TablePatchProvider::Definition::without_source() const {
+    auto left = parts;
+    std::erase_if(left, [](const auto& part) { return part.starts(); });
+    return left.empty() ? std::nullopt : std::optional(joined(std::move(left)));
+}
+void TablePatchProvider::Definition::refuse(std::string_view what, const std::string& reason,
+                                            const std::function<std::string(const Definition&)>& fault,
+                                            std::vector<Refusal>& refused) const {
+    const auto tell = [&](const Definition& part, const std::string& why) {
+        refused.push_back({row, part.mod, std::string(what) + ' ' + row + " refused: " + why,
+                           part.starts() ? why : std::string{}});
+    };
+    const auto before = refused.size();
+    for (const auto& part : parts)
+        if (const auto why = fault(part); !why.empty())
+            tell(part, why);
+    if (refused.size() == before)
+        tell(*this, reason);
+}
+std::string TablePatchProvider::Definition::unmade(std::span<const Refusal> refused) const {
+    if (operation == "upsert")
+        for (const auto& refusal : refused)
+            if (!refusal.unmade.empty() && name_key(refusal.row) == name_key(row))
+                return refusal.owner + " makes it, which failed: " + refusal.unmade;
+    return {};
+}
 TablePatchProvider::TablePatchProvider(std::string provider_id) : id_(std::move(provider_id)) {
     if (id_ != "unreal.data_table" && id_ != "smtvv.script_message")
         throw std::invalid_argument("Unsupported logical definition provider id");
 }
 Result<Region> TablePatchProvider::bind(const ResourceLocator& locator, const PropertyPath& path) {
+    return bind_owned(locator, path, {});
+}
+Result<Region> TablePatchProvider::bind_owned(const ResourceLocator& locator, const PropertyPath& path,
+                                              std::string_view owner_id) {
     if (locator.provider != id() || !object_path(locator.target) || !name(locator.row) ||
         (!locator.class_guard.empty() && !object_path(locator.class_guard)))
         return make_error(ErrorCode::InvalidArgument,
@@ -172,154 +275,76 @@ Result<Region> TablePatchProvider::bind(const ResourceLocator& locator, const Pr
         return selected.error();
 
     const auto row_key = asset_part(locator.target) + part(name_key(locator.row));
-    const auto key = row_key + part(field_identity(selected.value()));
-    auto found = slots_.find(key);
-    if (found == slots_.end()) {
-        auto display = row_display_.find(row_key);
-        Slot next{locator.target,
-                  display == row_display_.end() ? locator.row : display->second,
-                  selected.value(),
-                  {1, slots_.size() + 1, 0, 1},
-                  {}};
-        found = slots_.emplace(key, std::move(next)).first;
-        if (display == row_display_.end()) {
-            try {
-                row_display_.emplace(row_key, locator.row);
-            } catch (...) {
-                slots_.erase(found);
-                throw;
-            }
-        }
-    }
+    const bool expects = path.segments.front().field == "ExpectedFields";
+    const SharedText key(row_key + part(field_identity(selected.value())) + (expects ? part(owner_id) : ""));
     Region region;
-    region.identity = found->second.identity;
+    region.identity = {1, 1, 0, 1};
     region.storage_key = key;
     region.byte_mask = {0xFF};
     region.type.kind = ScalarKind::UnsignedInt;
     region.type.size = 1;
-    region.canonical_path = found->second.property;
-    region.provider_certificate = locator.class_guard;
+    region.canonical_path = names_(selected.value());
     region.identity_tracking = IdentityTracking::VerifiedStructuralEpoch;
     region.restorable = true;
     region.whole_value = true;
     return region;
 }
-Result<const TablePatchProvider::Slot*> TablePatchProvider::slot(const Region& region) const {
-    auto found = slots_.find(region.storage_key);
-    if (found == slots_.end())
-        return make_error(ErrorCode::InvalidArgument, "Unknown table definition storage certificate");
-    if (region.identity != found->second.identity || region.offset || !region.whole_value ||
-        region.byte_sequence || !region.restorable ||
-        region.identity_tracking != IdentityTracking::VerifiedStructuralEpoch ||
-        region.canonical_path != found->second.property || region.byte_mask.size() != 1 ||
-        region.byte_mask[0] != 0xFF ||
-        (!region.provider_certificate.empty() && !object_path(region.provider_certificate)) ||
-        region.type.kind != ScalarKind::UnsignedInt || region.type.size != 1 ||
-        region.type.bool_field_mask != 0xFF || region.type.bool_true_bits != 1 || region.type.enum_signed ||
-        region.type.enum_numeric_allowed || !region.type.enum_type.empty() ||
-        !region.type.enum_entries.empty())
-        return make_error(ErrorCode::InvalidArgument, "Invalid table definition storage certificate");
-    return &found->second;
-}
-Error TablePatchProvider::validate(const Region& region) {
-    auto checked = slot(region);
-    return checked ? Error{} : checked.error();
-}
 Result<EncodedValue> TablePatchProvider::prepare(const Region& region, const Value& value) {
-    if (auto error = validate(region); !error.ok())
-        return error;
     if (value.kind() != ValueKind::String)
         return make_error(ErrorCode::TypeMismatch, "Table definition requires import text string");
     const auto& text = value.as_string();
     if (!valid(region.canonical_path, text))
         return make_error(ErrorCode::InvalidArgument, "Invalid table definition text");
-    const auto guard = std::string_view(region.provider_certificate);
-    constexpr auto max_length = std::numeric_limits<std::uint32_t>::max();
-    if (text.size() > max_length || guard.size() > max_length)
-        return make_error(ErrorCode::OutOfRange,
-                          "Table definition guard/text exceeds its uint32 length prefix");
-    const auto maximum = std::vector<std::uint8_t>().max_size();
-    if (guard.size() > maximum - payload_header_bytes ||
-        text.size() > maximum - payload_header_bytes - guard.size())
-        return make_error(ErrorCode::OutOfRange, "Table definition payload size is not representable");
-    if (!guard.empty() && !object_path(guard))
-        return make_error(ErrorCode::InvalidArgument, "Invalid table definition struct guard");
-    EncodedValue result{{}, region.byte_mask};
-    result.bytes.reserve(payload_header_bytes + guard.size() + text.size());
-    result.bytes.push_back(1);
-    const auto length = static_cast<std::uint32_t>(text.size());
-    const auto guard_length = static_cast<std::uint32_t>(guard.size());
-    for (unsigned i = 0; i < 4; ++i) {
-        result.bytes.push_back(static_cast<std::uint8_t>(guard_length >> (8 * i)));
-    }
-    for (unsigned i = 0; i < 4; ++i)
-        result.bytes.push_back(static_cast<std::uint8_t>(length >> (8 * i)));
-    result.bytes.insert(result.bytes.end(), guard.begin(), guard.end());
-    result.bytes.insert(result.bytes.end(), text.begin(), text.end());
-    return result;
+    return EncodedValue{{text.begin(), text.end()}, region.byte_mask};
 }
-Result<Value> TablePatchProvider::decode(const Region& region, std::span<const std::uint8_t> bytes) {
-    if (auto error = validate(region); !error.ok())
-        return error;
-    auto text = payload(bytes, region.canonical_path);
-    if (!text)
-        return text.error();
-    return Value::string(std::move(text.value().text));
+Result<Value> TablePatchProvider::decode(const Region&, std::span<const std::uint8_t> bytes) {
+    return Value::string({bytes.begin(), bytes.end()});
 }
-Result<std::vector<std::uint8_t>> TablePatchProvider::read(const Region& region) {
-    auto checked = slot(region);
-    if (!checked)
-        return checked.error();
-    return checked.value()->storage;
-}
-Error TablePatchProvider::write(const Region& region, std::span<const std::uint8_t> bytes) {
-    if (auto error = validate(region); !error.ok())
-        return error;
-    if (!bytes.empty()) {
-        auto checked = payload(bytes, region.canonical_path);
-        if (!checked)
-            return checked.error();
-    }
-    slots_.at(region.storage_key).storage.assign(bytes.begin(), bytes.end());
-    return {};
-}
-std::vector<TablePatchProvider::Definition> TablePatchProvider::definitions(std::string_view asset) const {
-    std::map<std::pair<std::string, std::string>, Definition> rows;
-    const auto prefix = asset.empty() ? std::string{} : asset_part(asset);
-    for (auto at = slots_.lower_bound(prefix); at != slots_.end() && at->first.starts_with(prefix); ++at) {
-        const auto& slot = at->second;
-        if (slot.storage.empty())
-            continue;
-        auto text = payload(slot.storage, slot.property);
-
-        auto [found, inserted] = rows.try_emplace({path_key(slot.asset), name_key(slot.row)});
-        auto& row = found->second;
-        if (inserted) {
-            row.asset = slot.asset;
-            row.row = slot.row;
+std::vector<TablePatchProvider::Definition>
+TablePatchProvider::definitions(std::span<const InEffect> operations) {
+    std::map<std::string, std::vector<Definition>> rows;
+    for (const auto& [owner, assignment, request, index] : operations) {
+        const auto& at = assignment->locator;
+        const auto& text = assignment->value.as_string();
+        auto& parts = rows[name_key(at.row)];
+        auto found =
+            std::find_if(parts.begin(), parts.end(), [&](const auto& part) { return part.mod == owner->id; });
+        if (found == parts.end()) {
+            found = parts.insert(parts.end(), Definition{});
+            found->asset = at.target;
+            found->row = at.row;
+            found->mod = owner->id;
         }
-        if (!text->guard.empty() &&
-            std::find(row.guards.begin(), row.guards.end(), text->guard) == row.guards.end())
-            row.guards.push_back(std::move(text.value().guard));
-        if (slot.property == "Operation")
-            row.operation = std::move(text.value().text);
-        else if (slot.property == "Place")
-            row.place = std::move(text.value().text);
-        else if (slot.property == "Needs")
-            row.needs = lines(text.value().text);
-        else if (slot.property.starts_with("ExpectedFields."))
-            row.expected_fields.emplace(slot.property.substr(15), std::move(text.value().text));
+        auto& row = *found;
+        if (!at.class_guard.empty() &&
+            std::find(row.guards.begin(), row.guards.end(), at.class_guard) == row.guards.end())
+            row.guards.push_back(at.class_guard);
+        const auto& path = assignment->path->segments;
+        const std::string_view kind = path.front().field;
+        if (kind == "Operation") {
+            if (text == "remove")
+                row.operation = text;
+        } else if (kind == "From" && row.operation != "remove") {
+            const auto all = lines(text);
+            row.operation = all.front();
+            for (std::size_t line = 1; line < all.size(); ++line)
+                if (const auto tab = all[line].find('\t'); tab != std::string::npos)
+                    row.from_fields.emplace(all[line].substr(0, tab), all[line].substr(tab + 1));
+                else if (all[line] == only_new)
+                    row.if_new = true;
+                else
+                    row.missing = all[line] == or_new ? Missing::New : Missing::LeftOut;
+        } else if (kind == "Place")
+            row.place = text;
+        else if (kind == "Needs")
+            row.needs = lines(text);
         else
-            row.fields.emplace(slot.property.substr(7), std::move(text.value().text));
+            (kind == "ExpectedFields" ? row.expected_fields : row.fields).emplace(path.back().field, text);
     }
     std::vector<Definition> result;
     result.reserve(rows.size());
-    for (auto& [key, row] : rows) {
-        std::sort(row.guards.begin(), row.guards.end());
-        if (!row.guards.empty())
-            row.struct_guard = row.guards.front();
-        result.push_back(std::move(row));
-    }
+    for (auto& [key, parts] : rows)
+        result.push_back(joined(std::move(parts)));
     return result;
 }
 }

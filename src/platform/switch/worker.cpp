@@ -41,8 +41,8 @@ namespace switch_runtime {
 bool bind_sdk_threads(u64 sdk_base) {
     using T = build::SdkThreads;
     u64 create{}, start{};
-    if (!certified_sdk_entry(sdk_base, T::create_rva, T::create_bytes, sizeof(T::create_bytes), &create) ||
-        !certified_sdk_entry(sdk_base, T::start_rva, T::start_bytes, sizeof(T::start_bytes), &start))
+    if (!certified_entry(sdk_base, T::create_rva, T::create_bytes, sizeof(T::create_bytes), &create) ||
+        !certified_entry(sdk_base, T::start_rva, T::start_bytes, sizeof(T::start_bytes), &start))
         return false;
     sdk_create = reinterpret_cast<decltype(sdk_create)>(create);
     sdk_start = reinterpret_cast<decltype(sdk_start)>(start);

@@ -1,0 +1,6 @@
+{
+  "id": "mugenrei.map-notice",
+  "name": "Says which map this is, with another mod (Lua)",
+  "priority": 100,
+  "needs": { "mugenrei.notice": "1.0" }
+}

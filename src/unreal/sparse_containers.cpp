@@ -7,6 +7,21 @@
 
 namespace infinifusion::unreal {
 using namespace platform;
+namespace {
+std::size_t aligned(std::size_t size, std::size_t alignment) {
+    return (size + alignment - 1) / alignment * alignment;
+}
+}
+
+ElementLayout set_layout(std::size_t size, std::size_t alignment) {
+    return {0, aligned(aligned(size, 4) + 8, std::max<std::size_t>(alignment, 4))};
+}
+ElementLayout map_layout(std::size_t key_size, std::size_t key_alignment, std::size_t value_size,
+                         std::size_t value_alignment) {
+    const auto widest = std::max({key_alignment, value_alignment, std::size_t{4}});
+    const auto second = aligned(key_size, value_alignment);
+    return {second, aligned(aligned(second + value_size, widest) + 8, widest)};
+}
 bool slot_allocated(const SparseContainerHeader& header, std::int32_t index) {
     if (index < 0 || index >= header.num_slots) {
         return false;

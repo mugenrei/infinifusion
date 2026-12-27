@@ -49,6 +49,10 @@ struct Backend {
             return false;
         }
     }
+    static bool remove_entry(bool& removed, void* function, void* property, void* map, const void* key) {
+        using Remove = bool (*)(void*, void*, const void*);
+        return call(removed, reinterpret_cast<Remove>(function), map, property, key);
+    }
     static bool make_name(void* function, std::vector<char16_t>& text, unreal::Name& name) {
         using Convert = unreal::Name* (*)(unreal::Name*, const unreal::StringHeader*);
         const auto length = static_cast<std::int32_t>(text.size());

@@ -9,7 +9,6 @@ table. It is a [binary table](../../concepts/tbcr-records.md), so the service is
 | --- | --- |
 | `base` | The demon as your ally and in the compendium |
 | `enemy` | The same demon as an enemy: its own HP, stats, EXP, Macca and drops |
-
 | `enemy_levels` | What an enemy of each level is worth, when it fights at another level than its own |
 | `godborn` | The level of the enemies in a Godborn game, and how often they drop items |
 
@@ -28,12 +27,92 @@ Pixie, tougher and with Zio:
 97 is Dia, 107 is Patra and 31 is Zio. She now resists Fire, blocks Electric, and is no longer weak to Dark. Everything else stays as
 it was.
 
-On this page: every field of [`base`](#table-base), [`enemy`](#table-enemy), [`enemy_levels`](#table-enemy_levels) and [`godborn`](#table-godborn), and what the numbers mean:
+On this page: [a demon of your own](#a-demon-of-your-own), every field of [`base`](#table-base), [`enemy`](#table-enemy), [`enemy_levels`](#table-enemy_levels) and [`godborn`](#table-godborn), and what the numbers mean:
 [affinities](#affinity-codes), [races](#races), [alignment](#alignment), [talk types](#talk-types).
 
 > [!NOTE]
 > The values in the tables below are what the game's own records have. They are not limits. Offsets are only for
 > [writing raw bytes](../../concepts/tbcr-records.md#tables-without-names).
+
+## A demon of your own
+
+`smtvv.devil_data` gives you a new demon. It starts as a copy of one the game has, in every place where the game keeps something about a demon, and you say what is different. Here is Mira,
+made from Jack Frost (58). Pixie and Erthys make her:
+
+```json
+{ "smtvv.devil_data": [
+    { "name": "my_mod_mira", "from": 58,
+      "title": { "en": "Mira", "ja": "ミラ" },
+      "profile": "A small storm that decided to\nwalk around.",
+      "set": { "level": 11, "skills": [31, 97] },
+      "enemy": { "level": 11, "hp": 90 },
+      "fusion": [59, 158] } ] }
+```
+
+```lua
+smtvv.devil_data {
+    name = "my_mod_mira", from = 58,
+    title = { en = "Mira", ja = "ミラ" },
+    profile = "A small storm that decided to\nwalk around.",
+    set = { level = 11, skills = { 31, 97 } },
+    enemy = { level = 11, hp = 90 },
+    fusion = { 59, 158 },
+}
+```
+
+```cpp
+mod.define("smtvv.devil_data",
+    sdk::object({{"name", "my_mod_mira"}, {"from", 58},
+                 {"title", sdk::object({{"en", "Mira"}, {"ja", "ミラ"}})},
+                 {"profile", "A small storm that decided to\nwalk around."},
+                 {"set", sdk::object({{"level", 11}, {"skills", sdk::list({31, 97})}})},
+                 {"enemy", sdk::object({{"level", 11}, {"hp", 90}})},
+                 {"fusion", sdk::list({59, 158})}}));
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | Your name for it. Recipes, battles and scripts use it. Begin it with a short name of your mod. |
+| `from` | yes | The number of the demon it starts from, one of the game's. What you leave out is as that one has it; where that one has nothing, yours has nothing. |
+| `title` | no | The name in the game: a text, or one for each language. Without it, the other demon's. |
+| `profile` | no | What the Compendium says about it. Put `\n` where a line ends. Without it, the other demon's. |
+| `set` | no | What is different as an ally: the fields of [`base`](#table-base), except `id`. |
+| `enemy` | no | What is different as an enemy: the fields of [`enemy`](#table-enemy), except `id`. |
+| `fusion` | no | The two to four demons of its special fusion, by number. |
+| `figure` | no | The Blueprint of its own model, from your pak: `/Game/Blueprints/Character/Devil/Dev1042/Dev1042`. Without it, it looks like the other demon. |
+| `portrait` | no | The name of its picture in `/Game/Design/UI/CharaIcon/Textures`, from your pak. |
+| `tables` | no | What is different in one of [the other places](#the-other-places), by the table's name. |
+| `prefer` | no | A number you would like, if it is free. You need it only when saves already have your demon from a pak, or when your pak's files need a number of their own. |
+
+- **`{"$id": "my_mod_mira"}`** is its number wherever a demon's number goes: another recipe's `ingredients`, the `enemies` of a battle. A script has it from `infinifusion.id("my_mod_mira")`, a native plugin from
+  `mod.id("my_mod_mira")`.
+- **There is room for 265 new demons**, of all mods together: that many numbers have no demon in the game. A save keeps the number, and the same mod gets the same number in another installation
+  ([how](../../REFERENCE.md#new-entries-id)).
+- **What two demons make**: with any other demon it makes what the demon it comes from makes. So Mira and Pixie make what Jack Frost and Pixie make. `"no_compendium_summon": 1` or `"guest": 1` in `set` keeps it out of fusions, as the
+  game does it.
+- **Normal fusions never make it**, only its recipe does. The game's list of pairs has no place for that yet.
+- As an enemy it is as strong as the other demon until you say so: `level` in `set` does not change `enemy`.
+- **The voice belongs to the figure.** It is that of the demon whose number the figure's Blueprint has in `CharacterId`. With a figure of the game there is nothing to do. For your own, leave
+  the number of the demon whose voice it should have; your new demon's own number gives it the voice of the one it comes from.
+- With `figure`, the cameras are still made for the other demon. Look at yours on each screen, and change what is off in `tables`.
+
+### The other places
+
+`tables` takes these, each with the fields of its rows. What it is not given is a copy too:
+
+| Table | What it says |
+| --- | --- |
+| `DevilUIGraphicsTable` | [Its portrait and its place in lists](DevilUIGraphicsTable.md) |
+| `DevilAssetTable` | [Its figure](../demon-setup.md): `figure` sets the Blueprint. `DMAssetID` is the mesh it breaks into when it falls as ice or stone: with a `figure`, give its own here, or it breaks into the other demon's |
+| `EventUnitePosition` | [Its place in the fusion scene](../demon-setup.md) |
+| `StatusCameraSetUpTable`, `StatusBattleCameraSetUpTable`, `PartyStatusCameraOffsetTable`, `TalkCameraOffsetTable`, `TalkQuizCameraTable` | [Cameras](../cameras.md) of the status screen, the party and a talk. The first two only with a `figure` |
+| `GardenDevilParamTable`, `Garden_DevilCollisionTable`, `Garden_DevilTalkAreaSizeTable`, `GardenTalkHeightOverrideTable`, `GardenSitHeightAdjustTable`, `Garden_FCCollisionAdjustDevilTable`, `GardenFCCollisionAdjustLLTable`, `GardenDevilUniqueMsgTable`, `GardenDevilReplacementIDTable` | [The Demon Haunt](../demon-haunt.md) |
+| `MapSymbolParamTable` | How it walks on the map |
+| `DevilUIGraphicsLocalizedNameSortIdTable` | Its place when a list is sorted by name: `NameSortId`. The copy has the place of the demon it comes from, so Mira stands beside Jack Frost, not under M. Give it the `NameSortId` of the demon she should stand beside |
+
+```json
+"tables": { "EventUnitePosition": { "Scale": 0.8 }, "GardenDevilParamTable": { "DevilScale": 0.9 } }
+```
 
 ## Table `base`
 
@@ -140,8 +219,7 @@ Skill potential is how good the demon is with each kind of skill. Positive is be
 | `skill_potential.ailment` | 424 | i32 | |
 | `skill_potential.support` | 428 | i32 | From 5 on it stays the same. |
 | `skill_potential.recovery` | 432 | i32 | The same. |
-
-The game reads a twelfth slot at offset 436 (ailment recovery potential). In all 1201 base records it equals `recovery`. It has no name yet. To change it too, add `"record_size": 464, "raw": [ { "offset": 436, "type": "i32", "value": 3 } ]` to the change.
+| `skill_potential.ailment_recovery` | 436 | i32 | The same as `recovery` in every demon. |
 
 ### Talking and gifts
 
@@ -152,9 +230,49 @@ The game reads a twelfth slot at offset 436 (ailment recovery potential). In all
 | `gift_event` | 104 | u8 | I don't know. | 0, 5, 10 or 11 in the base game. |
 | `gift_type` | 105 | u8 | Which group of items it can [give you on a level-up](../../game/rules/level-up.md#a-gift). | 1 to 11. |
 
-### Bytes without a field name
+### Its normal attack
 
-You can reach these with raw writes only: 9 to 14 (attack-style flags), 17 to 19 (guest and join level), 25 to 43 (normal attack), 106 to 107, 110 to 131 (voice, flags, the event flag that opens it for fusion, slot counts), 372 to 391 (reserved affinity slots, 100 everywhere), 436 to 447 (the twelfth potential, the flags that forbid to dismiss it).
+| Field | Offset | Type | What it does | In the game |
+| --- | ---: | --- | --- | --- |
+| `attack_styles.weapon` | 9 | u8 | 1 if it has a weapon, a sting, a bite or claws. Meant for skills that need one; no skill of the game asks for it. | 0 to 1. |
+| `attack_styles.physical` | 10 | u8 | 1 in every demon. | 1 in all. |
+| `attack_styles.needle` | 11 | u8 | 1 if it has a weapon, a sting, a bite or claws. Meant for skills that need one; no skill of the game asks for it. | 0 to 1. |
+| `attack_styles.bite` | 12 | u8 | 1 if it has a weapon, a sting, a bite or claws. Meant for skills that need one; no skill of the game asks for it. | 0 to 1. |
+| `attack_styles.claw` | 13 | u8 | 1 if it has a weapon, a sting, a bite or claws. Meant for skills that need one; no skill of the game asks for it. | 0 to 1. |
+| `attack_styles.magic` | 14 | u8 | 1 in every demon. | 1 in all. |
+| `normal_attack_target` | 25 | u8 | Whom its normal attack hits: 0 one enemy, 1 all of them. Only Yamata-no-Orochi has 1. | 0 to 1. |
+| `normal_attack_min_hits` | 26 | u8 | How often its normal attack hits at least; 1 in every demon. | 1 in all. |
+| `normal_attack_max_hits` | 27 | u8 | How often it hits at most; 1 in every demon. | 1 in all. |
+| `normal_attack_element` | 28 | u8 | The element of its normal attack; 0, physical, in every demon. | 0 in all. |
+| `normal_attack_accuracy` | 29 | u8 | The chance of its normal attack to hit, in percent. | 98 to 100. |
+| `normal_attack_ailment` | 30 | u8 | An ailment its normal attack causes. | 0 to 2. |
+| `normal_attack_add_hit_rate` | 31 | u8 | 5 in nearly every demon. I don't know what it does. | 0 to 5. |
+| `normal_attack_power` | 32 | i32 | The power of its normal attack in percent; 100 in nearly every demon. | 50 to 150. |
+| `stun_hp` | 36 | i32 | 70 in every demon. I don't know what it does. | 70 in all. |
+| `wait_recovery` | 40 | i32 | 100 in nearly every demon. | 50 to 150. |
+| `critical_bonus` | 114 | u8 | Added to its chance of a critical hit, in percent. | 0 to 200. |
+
+### Fusion, the Compendium and guests
+
+| Field | Offset | Type | What it does | In the game |
+| --- | ---: | --- | --- | --- |
+| `guest` | 17 | u8 | Who the guest is: 1 Atsuta, 2 Dazai, 3 Tao, 4 Yoko, 5 the Demi-fiend; 0 no guest. | 0 to 5. |
+| `guest_level` | 18 | u8 | The level a guest is made for when joining; 0 for all others. | 0 to 99. |
+| `special_fusion_only` | 106 | u8 | 1 if only a special fusion makes it, or none. | 0 to 1. |
+| `no_fusion_accident` | 107 | u8 | 1 if a fusion accident never makes it. | 0 to 1. |
+| `non_talk_type` | 110 | u8 | No record sets it, so I can't say. | 0 in all. |
+| `norito_voice` | 111 | u8 | No record sets it, so I can't say. | 0 in all. |
+| `voice_type` | 112 | u8 | No record sets it, so I can't say. | 0 in all. |
+| `bad_voice` | 113 | u8 | No record sets it, so I can't say. | 0 in all. |
+| `no_compendium_summon` | 115 | u8 | 1 if the Compendium cannot summon it. | 0 to 1. |
+| `fusion_event_flag` | 116 | i32 | The event flag that must be set before you can fuse it; 0 none. | 0 to 7925. |
+| `compendium_price_rate` | 120 | i32 | A factor of its price in the Compendium, in percent. | 0 to 1000. |
+| `skill_slots` | 124 | i32 | 4 in every demon. | 4 in all. |
+| `auto_skill_slots` | 128 | i32 | No record sets it, so I can't say. | 0 in all. |
+| `no_dismiss_event_flag` | 440 | i32 | The event flag that keeps it from being dismissed; 511 for Tao, 512 for Yoko. | 0 to 512. |
+| `dismiss_event_flag` | 444 | i32 | The event flag that lets it be dismissed again. | 0 in all. |
+
+`affinities.reserved` (372, i32 x 5) are places for ailments the game does not have, 100 in every demon. If you write them, write all five.
 
 ## Table `enemy`
 
@@ -204,9 +322,39 @@ Item 9 is the Amrita Soda. Her first drop stays as it is.
 | `auto_skills` | 172 | i32 x 4 | Automatic skills in a list of their own. | 0 in every record, as in `base`. |
 | `unique_skill` | 188 | i32 | Innate Skill. | 0 or 531 to 712. |
 | `affinities.<name>` | 192 + 4k | i32 | Same 23 fields and order as in `base`: `physical` at 192 up to `darkness` at 280. | See [Affinity codes](#affinity-codes). |
-| `skill_potential.<name>` | 304 + 4k | i32 | Same 11 fields as in `base`: `physical` at 304 up to `recovery` at 344. | -8 to 9. |
+| `skill_potential.<name>` | 304 + 4k | i32 | Same 12 fields as in `base`: `physical` at 304 up to `ailment_recovery` at 348. | -8 to 9. |
 
-Bytes without a name: 36, 37, 39 to 43, 45, 46 and 48 to 55 (talk settings and the normal attack), 60 to 71 and the rest of 80 to 103 (model and analysis IDs, rates), 284 to 303 (reserved affinities) and 348 to 367 (the twelfth potential, like 436 in `base`, its size on the map, quiz choices).
+The rest of what makes an enemy:
+
+| Field | Offset | Type | What it does | In the game |
+| --- | ---: | --- | --- | --- |
+| `analysis_display` | 36 | u8 | 0 or 1 for most, 2 for the parts of Ishtar, 3 for the Thunder Bits. I don't know what it does. | 0 to 3. |
+| `never_begs` | 37 | u8 | 1 if it never begs for its life. | 0 to 1. |
+| `never_spares` | 39 | u8 | 1 if it never offers to let you go. | 0 to 1. |
+| `talks_to_its_kind` | 41 | u8 | 1 if it talks to you when you have one of its kind. | 0 to 1. |
+| `random_affinities` | 46 | u8 | 1 if its resistances are drawn anew for each battle, as the Mitama's are. | 0 to 1. |
+| `action_count` | 48 | u8 | 2 for 15 bosses, such as the Fiends, 1 for all others. I don't know what it does. | 1 to 2. |
+| `normal_attack_target` | 49 | u8 | Whom its normal attack hits: 0 one, 1 all. Only Yamata-no-Orochi has 1. | 0 to 1. |
+| `normal_attack_min_hits` | 50 | u8 | How often its normal attack hits at least; 1 in every demon. | 1 in all. |
+| `normal_attack_max_hits` | 51 | u8 | How often it hits at most; 1 in every demon. | 1 in all. |
+| `normal_attack_element` | 52 | u8 | The element of its normal attack; 0, physical, in every demon. | 0 in all. |
+| `normal_attack_accuracy` | 53 | u8 | The chance of its normal attack to hit, in percent; 98 in every demon. | 98 in all. |
+| `normal_attack_ailment` | 54 | u8 | An ailment its normal attack causes. | 0 in all. |
+| `normal_attack_add_hit_rate` | 55 | u8 | 5 in every demon. I don't know what it does. | 5 in all. |
+| `stun_hp` | 60 | i32 | 50 to 450, 100 for most. I don't know what it does. | 50 to 450. |
+| `magatsuhi_skill` | 64 | i32 | The Magatsuhi skill it uses in place of its race's; 0 none. | 0 to 945. |
+| `earlier_form_demon_id` | 68 | i32 | The demon it was before: what you know of that one's resistances counts for it. For bosses that change their form. | 0 to 939. |
+| `reichi` | 80 | i32 | 0 to 350. I don't know what it does. | 0 to 350. |
+| `model_id` | 88 | i32 | No record sets it, so I can't say. | 0 in all. |
+| `analysis_demon_id` | 92 | i32 | The demon whose page the analysis shows; 0 its own. | 0 to 576. |
+| `acquaintance_demon_id` | 96 | i32 | A demon it knows, such as Jack Frost for Jack-o'-Lantern; 0 none. | 0 to 297. |
+| `worship_heal_rate` | 100 | u8 | 10 in every demon. | 10 in all. |
+| `blackmail_rate` | 101 | u8 | 10 in every demon. | 10 in all. |
+| `instant_death_rate` | 103 | u8 | How much of the chance to be defeated at once reaches it, in percent; 0 for most bosses. | 0 to 100. |
+| `map_size` | 352 | u8 | How large it is on the map: 0 for most, 1 to 4 for some. | 0 to 4. |
+| `quiz_demons` | 356 | i32 x 3 | The three demons of its question "Who am I?", by number; the first is right. | 0 to 1200. |
+
+`skill_potential.ailment_recovery` (348) and `affinities.reserved` (284) are as in `base`. Byte 45 has no name: nothing I found reads it.
 
 What of all this a battle makes, with the bonus for battles in a row and for a cloud of Magatsuhi: [what a battle gives](../../game/rules/battle.md#what-a-battle-gives).
 

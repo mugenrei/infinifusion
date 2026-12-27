@@ -1,5 +1,7 @@
 #include "client_settings.hpp"
 
+#include "formats/ini.hpp"
+#include "host/settings.hpp"
 #include "platform/filesystem.hpp"
 #include "unreal/engine_text.hpp"
 
@@ -18,75 +20,28 @@ namespace {
 core::Error invalid(std::string message) {
     return core::make_error(core::ErrorCode::InvalidArgument, std::move(message));
 }
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (auto& c : out)
-        if (c >= 'A' && c <= 'Z')
-            c += 'a' - 'A';
-    return out;
-}
-std::string_view trim(std::string_view text) {
-    constexpr std::string_view blanks = " \t\r\n\v\f";
-    const auto first = text.find_first_not_of(blanks);
-    return first == text.npos ? std::string_view{}
-                              : text.substr(first, text.find_last_not_of(blanks) - first + 1);
-}
-
-std::string decode(std::string_view bytes) {
-    if (bytes.starts_with("\xff\xfe")) {
-        bytes.remove_prefix(2);
-        if (bytes.size() % 2)
-            throw std::invalid_argument("odd byte count");
-        std::u16string units;
-        for (std::size_t i = 0; i < bytes.size(); i += 2)
-            units.push_back(static_cast<char16_t>(static_cast<unsigned char>(bytes[i]) |
-                                                  static_cast<unsigned char>(bytes[i + 1]) << 8));
-        return unreal::utf16_to_utf8(units);
-    }
-    if (bytes.starts_with("\xef\xbb\xbf"))
-        bytes.remove_prefix(3);
-    (void)unreal::utf8_to_utf16(bytes);
-    return std::string(bytes);
-}
 
 class Ini {
 public:
     explicit Ini(std::string_view text) {
-        std::string section;
-        while (!text.empty()) {
-            const auto end = std::min(text.find_first_of("\r\n"), text.size());
-            const auto line = trim(text.substr(0, end));
-            text.remove_prefix(std::min(end + 1, text.size()));
-            if (line.empty() || line.front() == ';' || line.front() == '#')
-                continue;
-            if (line.front() == '[') {
-                section = line.back() == ']' ? lower(trim(line.substr(1, line.size() - 2))) : "";
-                continue;
-            }
-            const auto equals = line.find('=');
-            if (equals == line.npos)
-                continue;
-            auto value = trim(line.substr(equals + 1));
-            if (value.size() >= 2 && value.front() == value.back() &&
-                (value.front() == '"' || value.front() == '\''))
-                value = value.substr(1, value.size() - 2);
-            values_[{section, lower(trim(line.substr(0, equals)))}] = value;
-        }
+        ini::read(text, [this](std::string_view section, std::string_view key, std::string_view value) {
+            values_[{ini::lower(section), ini::lower(key)}] = ini::unquoted(value);
+        });
     }
 
     template <class T> void read(std::string_view section, std::string_view key, T& out) const {
-        const auto found = values_.find({lower(section), lower(key)});
+        const auto found = values_.find({ini::lower(section), ini::lower(key)});
         if (found == values_.end())
             return;
         const std::string& value = found->second;
         if constexpr (std::is_same_v<T, bool>) {
-            const auto word = lower(trim(value));
+            const auto word = ini::lower(ini::trim(value));
             if (word == "true" || word == "yes" || word == "on" || word == "1")
                 out = true;
             else if (word == "false" || word == "no" || word == "off" || word == "0")
                 out = false;
         } else if constexpr (std::is_same_v<T, std::uint32_t>) {
-            const auto digits = trim(value);
+            const auto digits = ini::trim(value);
             T number{};
             const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), number);
             if (error == std::errc{} && end == digits.data() + digits.size())
@@ -115,10 +70,27 @@ std::filesystem::path resolve(const std::filesystem::path& path, const std::file
 }
 }
 
+std::string decode_text(std::string_view bytes) {
+    if (bytes.starts_with("\xff\xfe")) {
+        bytes.remove_prefix(2);
+        if (bytes.size() % 2)
+            throw std::invalid_argument("odd byte count");
+        std::u16string units;
+        for (std::size_t i = 0; i < bytes.size(); i += 2)
+            units.push_back(static_cast<char16_t>(static_cast<unsigned char>(bytes[i]) |
+                                                  static_cast<unsigned char>(bytes[i + 1]) << 8));
+        return unreal::utf16_to_utf8(units);
+    }
+    if (bytes.starts_with("\xef\xbb\xbf"))
+        bytes.remove_prefix(3);
+    (void)unreal::utf8_to_utf16(bytes);
+    return std::string(bytes);
+}
+
 core::Result<ClientSettings> decode_client_settings(std::string_view bytes, const ClientSettings& defaults) {
     std::string text;
     try {
-        text = decode(bytes);
+        text = decode_text(bytes);
     } catch (const std::invalid_argument&) {
         return invalid("the settings are neither UTF-8 nor UTF-16LE text");
     }
@@ -168,7 +140,7 @@ ClientPaths resolve_client_paths(const ClientSettings& settings,
 #else
             {},
 #endif
-            config_directory / "infinifusion-ids.json"};
+            config_directory / "infinifusion-ids.json", config_directory / host::Settings::file_name};
 }
 
 core::Result<ClientSettings> read_client_settings(const std::filesystem::path& file,

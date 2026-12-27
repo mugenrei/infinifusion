@@ -44,6 +44,13 @@ A mod's `main.lua` is a script that reacts to the game while you play. It loads
 with its mod, and runs again from the top when you save it. To turn a
 mod off without removing it, set `"enabled": false` in its `mod.json`.
 
+## Choose in your mods
+
+Some mods let you choose: a number, a switch, a difficulty. Their choices are in
+`infinifusion-mods.ini` beside `winmm.dll`, a section for each mod, with what each one
+does and can be. Infinifusion makes the file when the first such mod has run. Write your
+value in place of `default` and save the file. What you chose stays when you update the mod.
+
 ## Native plugins
 
 Some mods come as a `.dll` file. Put it in `Project\Binaries\Win64\infinifusion_plugins`
@@ -53,7 +60,7 @@ access to your PC, so get it from its author.
 
 ## Change mods while the game runs
 
-Infinifusion notices when you save a mod's files and applies the change. You
+Infinifusion notices when you save a mod's files or `infinifusion-mods.ini` and applies the change. You
 can also press **F6** to apply the current files right away. The key only works
 while the game window is in front. To use another key, change `ReloadKey` in
 `infinifusion.ini` (F1 to F24, Insert, Home, End, PageUp, PageDown or Pause).
@@ -61,7 +68,8 @@ while the game window is in front. To use another key, change `ReloadKey` in
 Reloading changes what Infinifusion applies. It cannot rebuild everything the
 game has already loaded, so some changes only show after you reopen a menu,
 enter a new area or restart the game. Follow each mod's instructions.
-Infinifusion never edits your save files.
+Infinifusion never edits the save files you have. A mod can keep something of its own in a save
+that you make, such as how far its quest is; the game loads that save without Infinifusion too.
 
 ## Settings
 
@@ -121,6 +129,6 @@ share it.
 
 Close the game and delete `winmm.dll` from `Project\Binaries\Win64`. Put back
 any `winmm.dll` you moved away during installation. Your mod folders and
-`infinifusion.ini` can stay.
+the files that begin with `infinifusion` can stay.
 
 Infinifusion is free software under GPL-3.0-only. Copyright (c) 2026 mugenrei.

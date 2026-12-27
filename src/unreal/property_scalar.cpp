@@ -15,6 +15,33 @@ core::Error error(Code code, std::string message) {
 }
 }
 
+core::Result<std::vector<core::EnumEntry>> enum_entries(ReflectionBindings& bindings, void* enumeration) {
+    const auto names_offset = bindings.reflection_layout().enum_names;
+    if (names_offset <= 0)
+        return error(Code::ReadFailed, "enum name-array layout is unavailable");
+    const auto array = platform::safe_read_at<StringHeader>(enumeration, names_offset);
+    struct Entry {
+        Name name;
+        std::int64_t value;
+    };
+    if (!array || array->num < 0 || array->max < array->num || (array->num && !array->data))
+        return error(Code::ReadFailed, "invalid enum metadata");
+    const auto count = static_cast<std::size_t>(array->num);
+    if (count > std::numeric_limits<std::size_t>::max() / sizeof(Entry) ||
+        (count && !platform::is_readable_range(array->data, count * sizeof(Entry))))
+        return error(Code::ReadFailed, "enum metadata storage unavailable");
+    std::vector<core::EnumEntry> entries;
+    entries.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto entry = platform::safe_read<Entry>(reinterpret_cast<const std::uint8_t*>(array->data) +
+                                                      i * sizeof(Entry));
+        if (!entry)
+            return error(Code::ReadFailed, "unreadable enum entry");
+        entries.push_back({bindings.name(entry->name), entry->value});
+    }
+    return entries;
+}
+
 core::Result<core::FieldType> scalar_field_type(ReflectionBindings& bindings, void* property,
                                            std::string_view property_type) {
     core::FieldType type;
@@ -68,29 +95,10 @@ core::Result<core::FieldType> scalar_field_type(ReflectionBindings& bindings, vo
         type.enum_signed = type.kind == core::ScalarKind::SignedInt;
         type.kind = core::ScalarKind::Enum;
         type.enum_numeric_allowed = true;
-        type.enum_type = object_path(bindings, enumeration);
-        const auto names_offset = layout.enum_names;
-        if (names_offset <= 0)
-            return error(Code::ReadFailed, "enum name-array layout is unavailable");
-        const auto array = platform::safe_read_at<StringHeader>(enumeration, names_offset);
-        struct Entry {
-            Name name;
-            std::int64_t value;
-        };
-        if (!array || array->num < 0 || array->max < array->num || (array->num && !array->data))
-            return error(Code::ReadFailed, "invalid enum metadata");
-        const auto entries = static_cast<std::size_t>(array->num);
-        if (entries > std::numeric_limits<std::size_t>::max() / sizeof(Entry) ||
-            (entries && !platform::is_readable_range(array->data, entries * sizeof(Entry))))
-            return error(Code::ReadFailed, "enum metadata storage unavailable");
-        for (int i = 0; i < array->num; ++i) {
-            const auto address = reinterpret_cast<const std::uint8_t*>(array->data) +
-                                 static_cast<std::size_t>(i) * sizeof(Entry);
-            const auto entry = platform::safe_read<Entry>(address);
-            if (!entry)
-                return error(Code::ReadFailed, "unreadable enum entry");
-            type.enum_entries.push_back({bindings.name(entry->name), entry->value});
-        }
+        auto entries = enum_entries(bindings, enumeration);
+        if (!entries)
+            return entries.error();
+        type.enumeration = core::EnumNames{object_path(bindings, enumeration), std::move(entries).value()};
     }
     return type;
 }

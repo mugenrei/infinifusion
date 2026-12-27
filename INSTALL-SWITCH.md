@@ -5,9 +5,9 @@ Nintendo Switch. It needs a console running Atmosphere (it is installed under
 `atmosphere/contents` on the SD card) and the game at version 1.0.3, title ID
 `010069C01AB82000`. No other mod loader is needed.
 
-Switch support is new. This version has been started on one console, with JSON
-and Lua test mods, and a save was loaded with it. A battle, a fusion and a long session
-have not been checked yet.
+Switch support is new and has been tried on one console, always in handheld mode, with JSON
+and Lua mods: loading saves, the map, menus, battles, fusions and the Demon Haunt. Docked mode
+and hours of play have not been checked yet.
 
 ## What goes on the SD card
 
@@ -18,6 +18,7 @@ SD card/
     main.npdm               the game's own NPDM, prepared to load the module
   infinifusion/
     infinifusion.ini        settings
+    infinifusion-mods.ini   what you choose in your mods, written when the first such mod has run
     README.md               this page
     docs/                   how to write mods: REFERENCE.md and the service pages
     install-manifest.json   list of installed files and their hashes
@@ -49,6 +50,10 @@ How to write mods is described at <https://mugenrei.com/infinifusion/>, and in
 A mod's `main.lua` is a script that reacts to the game while you play. It loads
 with its mod, and runs again from the top when it changes. To turn a mod off without removing
 it, set `"enabled": false` in its `mod.json`.
+
+Some mods let you choose: a number, a switch, a difficulty. Their choices are in
+`sd:/infinifusion/infinifusion-mods.ini`, a section for each mod, with what each one does and can
+be. Write your value in place of `default`. What you chose stays when you update the mod.
 
 Native plugins are not ready on the Switch. Infinifusion looks for `.nro` files in the
 `plugins` folder, but there is no way yet to build one it can load, and none has been

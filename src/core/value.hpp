@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/result.hpp"
+#include "core/shared.hpp"
 
 #include <array>
 #include <cstdint>
@@ -62,7 +63,7 @@ public:
     [[nodiscard]] std::uint64_t as_unsigned() const { return std::get<2>(data_); }
     [[nodiscard]] double as_float() const { return std::get<3>(data_); }
     [[nodiscard]] const std::string& as_string() const { return std::get<4>(data_); }
-    [[nodiscard]] const EnumSymbolValue& as_enum() const { return std::get<5>(data_); }
+    [[nodiscard]] const EnumSymbolValue& as_enum() const { return *std::get<5>(data_); }
 
     bool operator==(const Value& other) const noexcept;
 
@@ -73,7 +74,7 @@ private:
         std::string text;
         bool operator==(const JsonText&) const = default;
     };
-    using Data = std::variant<bool, std::int64_t, std::uint64_t, double, std::string, EnumSymbolValue,
+    using Data = std::variant<bool, std::int64_t, std::uint64_t, double, std::string, Shared<EnumSymbolValue>,
                               std::vector<std::uint8_t>, JsonText>;
     explicit Value(Data data) : data_(std::move(data)) {}
     Data data_;
@@ -91,6 +92,13 @@ struct EnumEntry {
     std::string name;
     std::int64_t value = 0;
     std::string authored{};
+    bool operator==(const EnumEntry&) const = default;
+};
+
+struct EnumNames {
+    std::string type;
+    std::vector<EnumEntry> entries;
+    bool operator==(const EnumNames&) const = default;
 };
 
 struct FieldType {
@@ -102,8 +110,12 @@ struct FieldType {
 
     bool enum_signed = false;
     bool enum_numeric_allowed = false;
-    std::string enum_type;
-    std::vector<EnumEntry> enum_entries;
+    Shared<EnumNames> enumeration;
+    const EnumNames& names() const {
+        static const EnumNames none;
+        return enumeration ? *enumeration : none;
+    }
+    bool operator==(const FieldType&) const = default;
 };
 
 struct EncodedValue {

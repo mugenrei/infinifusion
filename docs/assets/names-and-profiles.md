@@ -21,8 +21,8 @@ Asset: `/Game/Blueprints/Gamedata/BinTable/Common/CharacterName`
         { "$type": "text", "value": { "ja": "ミラ", "default": "Mira" } } ] } } ] }
 ```
 
-Which name a demon has is decided by `name_id` in [NKMBaseTable](demons/NKMBaseTable.md). It is the number in the label. For a new demon
-it is still 58, Jack Frost, until you set it.
+Which name a demon has is decided by `name_id` in [NKMBaseTable](demons/NKMBaseTable.md). It is the number in the label. In an empty slot
+it is still 58, Jack Frost, until you set it. [`smtvv.devil_data`](../cases/new-demon.md) sets it for you, with a `title` and a `profile`.
 
 The game reads the names when it starts, so restart it to see a new one.
 

@@ -16,7 +16,7 @@ namespace infinifusion::unreal {
 class ReflectionBindings;
 class ValueOperations;
 class EngineAllocator;
-class ObjectSerialOperation;
+class ObjectOperations;
 class FunctionDispatcher;
 }
 
@@ -35,6 +35,7 @@ struct ModSettings {
     bool hot_reload{true};
     std::chrono::milliseconds poll_interval{1000};
     std::filesystem::path ids_file;
+    std::filesystem::path settings_file;
 };
 
 class SharedRuntime {
@@ -42,7 +43,7 @@ class SharedRuntime {
     std::shared_ptr<unreal::ReflectionBindings> bindings_;
     std::shared_ptr<unreal::ValueOperations> values_;
     std::shared_ptr<unreal::EngineAllocator> allocator_;
-    std::shared_ptr<unreal::ObjectSerialOperation> serial_;
+    std::shared_ptr<unreal::ObjectOperations> serial_;
     std::shared_ptr<unreal::FunctionDispatcher> dispatcher_;
 
 public:
@@ -55,8 +56,7 @@ public:
 
     host::Host host;
     void attach_engine(std::shared_ptr<unreal::ReflectionBindings>, std::shared_ptr<unreal::ValueOperations>,
-                       std::shared_ptr<unreal::EngineAllocator>,
-                       std::shared_ptr<unreal::ObjectSerialOperation>,
+                       std::shared_ptr<unreal::EngineAllocator>, std::shared_ptr<unreal::ObjectOperations>,
                        std::shared_ptr<unreal::FunctionDispatcher>,
                        std::function<void(std::string_view, std::string_view)> log = {});
     EngineServices& engine();
@@ -98,10 +98,22 @@ private:
 
     void load_ids(const std::filesystem::path& file);
     void save_ids();
+
+    void load_settings(const std::filesystem::path& file);
+    void read_settings(bool at_once);
+    void save_settings();
     void hide_absent_quests();
+
+    bool define_own(std::string_view id, std::string_view name, const std::vector<sdk::Definition>&);
     std::filesystem::path ids_file_;
     std::optional<formats::ids::Ledger> unsaved_ids_;
     std::chrono::steady_clock::time_point next_ids_save_{};
+    std::filesystem::path settings_file_;
+    std::string settings_read_;
+    std::optional<std::string> settings_next_;
+    std::optional<std::string> unsaved_settings_;
+    std::chrono::steady_clock::time_point next_settings_save_{};
+    bool settings_refused_{}, settings_error_{}, reload_settings_{};
     std::unique_ptr<host::Mods> mods_;
     ModSettings mod_settings_;
     std::chrono::steady_clock::time_point next_mod_scan_{};

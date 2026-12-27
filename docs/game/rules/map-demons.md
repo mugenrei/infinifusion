@@ -62,43 +62,9 @@ Or change the pack itself. The game reads the table when it starts, so this coun
 
 ```json
 { "smtvv.tbcr": [
-    { "asset": "/Game/Blueprints/Gamedata/BinTable/Map/EncountData", "table": 0, "entry": 342, "record_size": 100,
-      "raw": [ { "offset": 26, "type": "i16", "value": 1000 } ] } ] }
+    { "asset": "encount_data", "table": "packs", "entry": 342, "set": { "mitama_chance": 1000 } } ] }
 ```
 
 `entry` is the pack's number; `GetEncountPackData_Dungeon(map, place)` gives it as its second value.
 
-### A pack in the table
-
-Table 0 of `EncountData`, 100 bytes for each pack:
-
-| Offset | Type | Field | What it is |
-| ---: | --- | --- | --- |
-| 0 | i16 | `m_MapID` | The map |
-| 2 | i16 | `m_Index` | The place on it |
-| 4 | i16 | `m_SymbolId` | The demon you see; 0 for the first enemy |
-| 6 | u8 | `m_ChainEncountRate` | The base chance of [another battle at once](battle.md#another-battle-at-once), in a hundred |
-| 7 | u8 | `m_ChainEncount_NotEntry`, `m_NoChainEncount`, `m_AllSymbolKill` | 32: it does not join other battles; 64: no other battle follows; 128: all demons of the area are beaten with it |
-| 8, 12 | i32 | `m_StartFlag`, `m_EndFlag` | The flags that open and close it |
-| 16, 18, 20, 22 | i16 | `m_MitamaIndex_Makka`, `_Hero`, `_Nkm`, `_Miitsu` | The places of Saki, Kushi, Ara and Nigi Mitama |
-| 24 | i16 | `m_MitamaRate` | The chance of a Mitama by the extras, in a hundred |
-| 26 | i16 | `m_MitamaRate_NotDLC` | The chance of a Mitama, in a thousand |
-| 28, 30, 32, 34 | i16 | `m_MitamaRate_Makka`, `_Hero`, `_Nkm`, `_Miitsu` | The shares of the four |
-| 36 | i32 | `m_MagatsuhiRate` | The chance of Magatsuhi, in a thousand |
-| 40 + 4 × n | i16 | `m_List`: `m_Encount_id` | Battle n, from 0 to 14 |
-| 42 + 4 × n | i16 | `m_List`: `m_Rate` | its share |
-
-### A battle in the table
-
-Table 1, 28 bytes for each battle:
-
-| Offset | Type | Field | What it is |
-| ---: | --- | --- | --- |
-| 1 | u8 | `m_BGM` | Its music |
-| 2 | u8 | `m_OverrideBGM` | Its music while the Prime Minister's Nahobino fights; 0 for the usual |
-| 3 | u8 | `m_EnemyNotAutoUplifting` | How the enemies gather Magatsuhi; not looked into |
-| 4 + 2 × n | i16 | `m_EnemyID` | Enemy n, from 0 to 7 |
-| 20, 24 | i16 | `m_RowEncountRate`, `m_RowEncountRate2` | The chance of the battle that follows, for battles of the story |
-| 22, 26 | i16 | `m_RowEncountId`, `m_RowEncountId2` | Which battle follows |
-
-[What each field does](../encount_data.md#getencountdata).
+Every field of a pack and of a battle, with its enemies and its music: [EncountData](../../assets/battle/EncountData.md).

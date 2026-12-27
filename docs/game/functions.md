@@ -908,9 +908,9 @@ The 2,433 functions of the game's 183 libraries. A call is `smtvv.`, the library
 | [`GetDlcCheck`](dlc_check.md#getdlccheck) | `dlc_check` | Gives the game's table of add-ons, a `DlcTableData`. |
 | [`GetECSActorsThisLevel`](event_functions.md#getecsactorsthislevel) | `event_functions` | Finds the object that runs the scene in the level an object belongs to. |
 | [`GetEmemyBaseTableNum`](devil_data.md#getememybasetablenum) | `devil_data` | Tells how many rows the table of enemies has: 1,201. |
-| [`GetEncountData`](encount_data.md#getencountdata) | `encount_data` | Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](rules/map-demons.md#a-battle-in-the-table) |
+| [`GetEncountData`](encount_data.md#getencountdata) | `encount_data` | Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](../assets/battle/EncountData.md#table-battles) |
 | [`GetEncountDataNum`](encount_data.md#getencountdatanum) | `encount_data` | Tells how many battles there are: 3,001. |
-| [`GetEncountPackData`](encount_data.md#getencountpackdata) | `encount_data` | Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](rules/map-demons.md#a-pack-in-the-table) |
+| [`GetEncountPackData`](encount_data.md#getencountpackdata) | `encount_data` | Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](../assets/battle/EncountData.md#table-packs) |
 | [`GetEncountPackData_Dungeon`](encount_data.md#getencountpackdata_dungeon) | `encount_data` | Gives the pack of a place on a map, and its number. |
 | [`GetEncountPackDataNum`](encount_data.md#getencountpackdatanum) | `encount_data` | Tells how many packs there are: 2,082. |
 | [`GetEndureName`](skill_category_data.md#getendurename) | `skill_category_data` | Gives the name of a resistance to an element. |
@@ -1317,7 +1317,7 @@ The 2,433 functions of the game's 183 libraries. A call is `smtvv.`, the library
 | [`GetSkillIconFromSkillTekisei`](ui_common_blueprint.md#getskilliconfromskilltekisei) | `ui_common_blueprint` | Tells the kind of skill a potential is for. |
 | [`GetSkillIconIdBySkillId`](skill_data.md#getskilliconidbyskillid) | `skill_data` | Tells which icon a skill has; automatic skills have 12. |
 | [`GetSkillIconPriority`](skill_data.md#getskilliconpriority) | `skill_data` | Gives the number lists sort skills by their icon with. |
-| [`GetSkillIdMax`](skill_data.md#getskillidmax) | `skill_data` | Tells the highest skill number: 950. |
+| [`GetSkillIdMax`](skill_data.md#getskillidmax) | `skill_data` | Tells the highest skill number: 950, or more when a mod added skills. |
 | [`GetSkillInfoMessData`](skill_data.md#getskillinfomessdata) | `skill_data` | Gives when and how a skill's message shows in battle. |
 | [`GetSkillInfoMessText`](skill_data.md#getskillinfomesstext) | `skill_data` | Gives a message a skill shows in battle, such as "Attack greatly up!". |
 | [`GetSkillName`](skill_data.md#getskillname) | `skill_data` | Gives a skill's name in the player's language. |

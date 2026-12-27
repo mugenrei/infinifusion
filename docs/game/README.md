@@ -20,7 +20,7 @@ Many functions take a number: [demons](../ids/demons.md), [skills](../ids/skills
 
 Nobody outside the game's makers has a description of these functions, so each entry says where ours comes from, often from more than one place:
 
-- **Seen in the running game** (1,092 functions): called there. Where it only answers, the entry shows what it gave.
+- **Seen in the running game** (1,095 functions): called there. Where it only answers, the entry shows what it gave.
 - **Read in its code** (1,609): the game's own machine code, turned back into something readable.
 - **From the texts the game shows** (43): a menu, a help line or a tutorial says it.
 - **From the game's own Blueprints that use it** (1,477): what they give it and do with the answer.

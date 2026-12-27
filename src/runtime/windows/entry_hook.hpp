@@ -4,9 +4,13 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace infinifusion::runtime::windows {
+
+void* near_code(const std::uint8_t* place,
+                const std::function<std::vector<std::uint8_t>(std::uint64_t at)>& code);
 
 class EntryHooks {
 public:

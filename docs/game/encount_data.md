@@ -6,9 +6,9 @@ The game has 3,001 battles, each with its enemies and music, and 2,082 packs a p
 
 | Function | What it does |
 | --- | --- |
-| [`GetEncountData`](#getencountdata) | Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](rules/map-demons.md#a-battle-in-the-table) |
+| [`GetEncountData`](#getencountdata) | Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](../assets/battle/EncountData.md#table-battles) |
 | [`GetEncountDataNum`](#getencountdatanum) | Tells how many battles there are: 3,001. |
-| [`GetEncountPackData`](#getencountpackdata) | Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](rules/map-demons.md#a-pack-in-the-table) |
+| [`GetEncountPackData`](#getencountpackdata) | Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](../assets/battle/EncountData.md#table-packs) |
 | [`GetEncountPackData_Dungeon`](#getencountpackdata_dungeon) | Gives the pack of a place on a map, and its number. |
 | [`GetEncountPackDataNum`](#getencountpackdatanum) | Tells how many packs there are: 2,082. |
 | [`GetRandomEncountId`](#getrandomencountid) | Draws a battle from a pack, by how often each is drawn. |
@@ -18,7 +18,7 @@ The game has 3,001 battles, each with its enemies and music, and 2,082 packs a p
 
 ### GetEncountData
 
-Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](rules/map-demons.md#a-battle-in-the-table)
+Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](../assets/battle/EncountData.md#table-battles)
 
 ```lua
 smtvv.encount_data.GetEncountData(ID: integer) -> OneEncountData
@@ -59,7 +59,7 @@ In the game: `GetEncountDataNum()` gave `3001` on the map and in a battle
 
 ### GetEncountPackData
 
-Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](rules/map-demons.md#a-pack-in-the-table)
+Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](../assets/battle/EncountData.md#table-packs)
 
 ```lua
 smtvv.encount_data.GetEncountPackData(ID: integer) -> PackEncount

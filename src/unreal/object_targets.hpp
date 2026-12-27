@@ -14,6 +14,7 @@ public:
     };
 
     ObjectTargets(ReflectionBindings& bindings, ObjectDiscovery& discovery) noexcept;
+    ObjectDiscovery& discovery() const noexcept { return discovery_; }
 
     core::Result<Selection> select(const core::ResourceLocator& locator);
 

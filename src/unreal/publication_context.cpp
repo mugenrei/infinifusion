@@ -80,7 +80,8 @@ void PublicationContext::table_observed(std::string_view service, std::string_vi
             " updated=" + std::to_string(outcome.updated_rows) + " added=" +
             std::to_string(outcome.added_rows) + " removed=" + std::to_string(outcome.removed_rows) +
             " fields=" + std::to_string(outcome.imported_fields) + " " + std::string(message));
-    report(service, asset, outcome.error, message, refused);
+    if (outcome.state != IF_TABLE_WAITING)
+        report(service, asset, outcome.error, message, refused);
 }
 void PublicationContext::tbcr_observed(std::string_view asset, IF_TbcrState outcome, std::string_view message,
                                        std::span<const core::Refusal> refused) {

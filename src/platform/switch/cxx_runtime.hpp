@@ -19,16 +19,19 @@ struct HeapUsage {
     uint64_t region_bytes;
     uint64_t region_free;
     bool regions_bound;
-    uint32_t growth_error;
 };
 struct HeapReport {
     HeapUsage now;
     HeapUsage failure;
     uint64_t failures;
     uint64_t failed_size;
+    uint64_t game_used;
+    uint64_t game_limit;
+    uint64_t game_left;
+    uint64_t game_unused;
 };
 HeapReport heap_report();
 
-bool bind_sdk_memory(uint64_t sdk_base);
+bool bind_module_heap(uint64_t main_base, uint64_t sdk_base);
 
 }

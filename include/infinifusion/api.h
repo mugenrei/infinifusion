@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define IF_API_VERSION 0x00020000u
+#define IF_API_VERSION 0x00020002u
 #define IF_API_OLDEST_ACCEPTED 0x00020000u
 
 #define IF_API_USABLE(api)                                                                                   \
@@ -320,6 +320,12 @@ typedef struct IF_Api {
     uint32_t(IF_CALL* define)(IF_Owner, const IF_DefinitionSet*, IF_Request*);
 
     uint32_t(IF_CALL* last_message)(const IF_CopyBuffer*, uint64_t* size);
+
+    uint32_t(IF_CALL* id)(IF_Owner, IF_String label, uint64_t* number);
+
+    uint32_t(IF_CALL* context_act)(IF_Context, const IF_Definition*);
+
+    uint32_t(IF_CALL* setting)(IF_Owner, IF_String name, const IF_CopyBuffer*, uint64_t* size);
 } IF_Api;
 
 typedef struct IF_Plugin {

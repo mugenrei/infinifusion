@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <deque>
-#include <tuple>
 #include <utility>
 
 namespace infinifusion::core {
@@ -24,8 +23,9 @@ bool overlap(std::uint64_t a, std::span<const std::uint8_t> a_mask, std::uint64_
 }
 
 bool same_part(const Region& a, const Region& b) {
-    const auto& outer = a.part.size() < b.part.size() ? a.part : b.part;
-    const auto& inner = a.part.size() < b.part.size() ? b.part : a.part;
+    std::string_view outer = a.part, inner = b.part;
+    if (inner.size() < outer.size())
+        std::swap(outer, inner);
     return inner.starts_with(outer) && (outer.empty() || inner.size() == outer.size() ||
                                         inner[outer.size()] == '.' || inner[outer.size()] == '[');
 }
@@ -36,7 +36,7 @@ struct Engine::Impl::Visit {
     struct Candidate {
         Operation operation;
         Storage* storage;
-        Region region;
+        Claim region;
         EncodedValue desired;
         std::vector<std::uint8_t> current;
         OperationResult* result;
@@ -45,7 +45,6 @@ struct Engine::Impl::Visit {
 
     struct Found {
         std::uint8_t drifted = 0;
-        std::uint8_t claimed = 0;
         bool changed = false;
         bool skipped = false;
         bool expired = false;
@@ -53,7 +52,11 @@ struct Engine::Impl::Visit {
     };
     Storage* storage;
     bool all = false;
+    bool claimed = false;
+    bool waits = false;
     std::vector<std::pair<std::uint64_t, std::vector<std::uint8_t>>> spans;
+    std::optional<std::pair<TargetIdentity, std::vector<std::uint8_t>>>
+        whole;
     std::vector<Candidate*> winners;
     std::map<std::uint64_t, Found> found;
     bool includes(std::uint64_t offset, std::uint8_t mask) const {
@@ -63,7 +66,7 @@ struct Engine::Impl::Visit {
     }
     bool keeps(std::string_view part) const {
         return std::any_of(winners.begin(), winners.end(),
-                           [&](const auto* claim) { return claim->region.part == part; });
+                           [&](const auto* claim) { return claim->region->part == part; });
     }
 };
 
@@ -71,7 +74,7 @@ struct Engine::Impl::Pass {
     using Candidate = Visit::Candidate;
     struct Bound {
         Storage* storage = nullptr;
-        Region region;
+        Claim region;
         Error error;
     };
     struct Before {
@@ -88,15 +91,20 @@ struct Engine::Impl::Pass {
     std::map<Operation, Bound> operations;
     std::vector<Candidate> candidates;
     std::vector<Before> before;
+    std::vector<Operation> waiting;
 
-    std::shared_ptr<const Region> sliced;
+    Claim sliced;
     Region slice;
 
     Pass(Impl& impl, std::vector<Service*> looks_at) : engine(impl), services(std::move(looks_at)) {}
     Pass(const Pass&) = delete;
     ~Pass() {
-        for (auto& visit : visits)
+
+        for (auto& visit : visits) {
             visit.storage->visit = nullptr;
+            for (auto& [offset, journal] : visit.storage->bytes)
+                journal.claimed = 0;
+        }
     }
 
     ReconcileReport run(std::vector<Operation> due) {
@@ -114,9 +122,11 @@ struct Engine::Impl::Pass {
         for (auto& [operation, bound] : operations)
             prepare(operation, bound);
         choose();
-        for (auto& candidate : candidates)
-            if (candidate.winner)
-                apply(candidate);
+
+        for (const bool entries : {false, true})
+            for (auto& candidate : candidates)
+                if (candidate.winner && entries == (candidate.storage->outer != nullptr))
+                    apply(candidate);
         for (auto& visit : visits)
             if (visit.storage->whole)
                 release_whole(visit);
@@ -172,11 +182,16 @@ struct Engine::Impl::Pass {
         else
             visited.spans.emplace_back(offset, mask);
         for (const auto& user : storage.users) {
-            const auto& region = user.binding().region;
+            const auto& region = *user.binding().region;
             if ((whole || region.whole_value || overlap(offset, mask, region.offset, region.byte_mask)) &&
                 !operations.contains(user))
                 reached.push_back(user);
         }
+
+        if (storage.outer && (storage.outer->whole || !storage.outer->users.empty()))
+            touch(*storage.outer, true, 0, {});
+        for (auto* entry : storage.entries)
+            touch(*entry, true, 0, {});
     }
     void touch(Storage& storage, const Region& region) {
         touch(storage, region.whole_value, region.offset, region.byte_mask);
@@ -185,13 +200,13 @@ struct Engine::Impl::Pass {
         for (const auto& removal : engine.removals)
             for (const auto& part : removal.parts)
                 if (part.binding.storage && includes(part.service))
-                    touch(*part.binding.storage, part.binding.region);
+                    touch(*part.binding.storage, *part.binding.region);
         for (auto* service : services) {
             for (auto* storage : std::exchange(service->failed, {})) {
                 if (storage->whole)
-                    touch(*storage, storage->whole->region);
+                    touch(*storage, *storage->whole->region);
                 for (const auto& [offset, journal] : storage->bytes)
-                    if (!journal.quarantine.ok())
+                    if (!journal.quarantine().ok())
                         touch(*storage, false, offset, {journal.mask});
             }
         }
@@ -203,22 +218,27 @@ struct Engine::Impl::Pass {
         const auto [entry, added] = operations.try_emplace(operation);
         if (!added)
             return;
-        if (const auto& last = operation.binding(); last.storage)
-            touch(*last.storage, last.region);
+        const auto& last = operation.binding();
+        if (last.storage)
+            touch(*last.storage, *last.region);
+        if (last.over)
+            return;
         const auto& assignment = operation.assignment();
         auto& service = engine.service(assignment);
         ++report.provider_calls;
         auto region = timed(report.bind_us, [&] {
-            return service.provider->bind_owned(assignment.locator, assignment.path,
+            return service.provider->bind_owned(assignment.locator, *assignment.path,
                                                 operation.owner->info.id);
         });
         auto& bound = entry->second;
         bound.error = region ? valid_region(region.value()) : region.error();
         if (!bound.error.ok())
             return;
-        bound.region = std::move(region).value();
+        bound.region =
+            last.region && *last.region == region.value() ? last.region : Claim(std::move(region).value());
         bound.storage = &engine.storage(service, bound.region);
-        touch(*bound.storage, bound.region);
+        bound.region.share_key(*bound.storage->key->region);
+        touch(*bound.storage, *bound.region);
     }
 
     static bool part_changed(Provider& provider, const WholeJournal& journal,
@@ -226,8 +246,8 @@ struct Engine::Impl::Pass {
         return std::any_of(journal.parts.begin(), journal.parts.end(), [&](const auto& item) {
             if (item.first.empty())
                 return true;
-            const auto now = provider.decode(item.second.region, current);
-            const auto then = provider.decode(item.second.region, journal.last);
+            const auto now = provider.decode(*item.second.region, current);
+            const auto then = provider.decode(*item.second.region, journal.last);
             return !now || !then || now.value() != then.value();
         });
     }
@@ -236,7 +256,7 @@ struct Engine::Impl::Pass {
         auto& journal = *storage.whole;
         auto& found = visit.found[0];
 
-        const auto current = read(storage, journal.region);
+        const auto current = read(storage, *journal.region);
         const auto error = current ? Error{} : current.error();
         if (error.code == ErrorCode::TargetExpired) {
             expire_whole(visit);
@@ -249,28 +269,26 @@ struct Engine::Impl::Pass {
                 journal.suspended |= journal.preserve;
             }
         }
+        if (error.ok())
+            visit.whole.emplace(journal.region->identity, current.value());
         journal.quarantine = error;
         found.failure = error;
     }
     void check_bytes(Visit& visit) {
         auto& storage = *visit.storage;
-        for (auto item = storage.bytes.begin(); item != storage.bytes.end();) {
-            auto& [offset, journal] = *item;
-            if (!visit.includes(offset, journal.mask)) {
-                ++item;
+        for (auto& [offset, journal] : storage.bytes) {
+            if (!visit.includes(offset, journal.mask))
                 continue;
-            }
             const auto current = read(storage, slice_of(journal, offset, journal.mask));
             auto error = !current ? current.error()
                          : current->size() != 1
                              ? make_error(ErrorCode::ReadFailed, "Journal read width mismatch")
                              : Error{};
             if (error.code == ErrorCode::TargetExpired) {
-                item = expire_byte(visit, item);
+                expire_byte(visit, offset, journal);
                 continue;
             }
-            ++item;
-            journal.quarantine = error;
+            journal.quarantine(error);
             if (!error.ok()) {
                 visit.found[offset].failure = std::move(error);
                 continue;
@@ -282,23 +300,24 @@ struct Engine::Impl::Pass {
             visit.found[offset].drifted = drifted;
 
             for (unsigned bit = 0; bit < 8; ++bit)
-                if (const auto* scope = drifted & (1u << bit) ? journal.preserve_scopes.get(bit) : nullptr)
+                if (const auto* scope = drifted & (1u << bit) ? journal.scope(bit) : nullptr)
                     for (std::size_t byte = 0; byte < scope->byte_mask.size(); ++byte)
                         if (const auto claimed = storage.bytes.find(scope->offset + byte);
                             claimed != storage.bytes.end())
                             claimed->second.suspended |=
                                 static_cast<std::uint8_t>(scope->byte_mask[byte] & claimed->second.preserve);
         }
+        storage.bytes.sweep();
     }
     void expire_whole(Visit& visit) {
         visit.found[0].expired = true;
         report.expired_journal_bytes += visit.storage->whole->baseline.size();
         engine.forget_whole(*visit.storage);
     }
-    Bytes::iterator expire_byte(Visit& visit, Bytes::iterator item) {
-        visit.found[item->first].expired = true;
+    void expire_byte(Visit& visit, std::uint64_t offset, Journal& journal) {
+        visit.found[offset].expired = true;
         ++report.expired_journal_bytes;
-        return engine.forget_byte(*visit.storage, item);
+        engine.forget(journal);
     }
 
     static void refuse(OperationResult& result, Error error) {
@@ -315,21 +334,25 @@ struct Engine::Impl::Pass {
         auto& result = request.status.operations[operation.index];
         before.push_back({&request, &result, std::exchange(static_cast<Outcome&>(result), {})});
         result.state = OperationState::Prepared;
+        if (operation.binding().over)
+            return;
         if (!bound.storage)
             return refuse(result, std::move(bound.error));
         auto& storage = *bound.storage;
         auto& provider = this->provider(storage);
-        const auto& region = bound.region;
+        const auto& region = *bound.region;
         const auto& assignment = operation.assignment();
         result.identity = region.identity;
-        engine.rebind(operation, storage, region);
+        engine.rebind(operation, storage, bound.region);
+        if (const auto& why = operation.binding().refused)
+            return refuse(result, *why);
         auto desired = timed(report.prepare_us, [&] { return provider.prepare(region, assignment.value); });
         if (!desired)
             return refuse(result, desired.error());
 
         if (auto error = valid_encoding(region, desired.value()); !error.ok())
             return refuse(result, std::move(error));
-        if (region.whole_value ? !storage.bytes.empty() : storage.whole.has_value())
+        if (region.whole_value ? !storage.bytes.empty() : storage.whole != nullptr)
             return refuse(result, mixed_storage());
         if (assignment.restore_policy == RestorePolicy::Required &&
             (!region.restorable || region.identity_tracking == IdentityTracking::ObservedOnly))
@@ -340,11 +363,26 @@ struct Engine::Impl::Pass {
             return refuse(result, make_error(ErrorCode::CapabilityUnavailable,
                                              "Observed-only leases cannot preserve external changes; require "
                                              "explicit PersistentOverlay"));
-        auto current = read(storage, region);
+        if (!provider.stores()) {
+            if (assignment.expected_original)
+                return refuse(result, make_error(ErrorCode::ExpectationFailed,
+                                                 "a definition has no original value to compare with"));
+            candidates.push_back(
+                {operation, &storage, bound.region, std::move(desired).value(), {}, &result});
+            return;
+        }
+
+        auto& known = visit(storage).whole;
+        const bool same = region.whole_value && known && known->first == region.identity;
+        auto current = same ? Result<std::vector<std::uint8_t>>(known->second) : read(storage, region);
         if (!current)
             return refuse(result, current.error());
+        if (region.whole_value && !same)
+            known.emplace(region.identity, current.value());
         if (!region.whole_value && current->size() != region.byte_mask.size())
             return refuse(result, make_error(ErrorCode::ReadFailed, "Provider read width mismatch"));
+        if (std::exchange(operation.binding().fresh, false))
+            begin_anew(operation, storage, region, current.value());
         auto baseline = current.value();
         Error quarantine;
         if (storage.whole) {
@@ -355,8 +393,8 @@ struct Engine::Impl::Pass {
                 if (const auto journal = storage.bytes.find(region.offset + i);
                     journal != storage.bytes.end()) {
                     baseline[i] = journal->second.baseline;
-                    if (!journal->second.quarantine.ok())
-                        quarantine = journal->second.quarantine;
+                    if (!journal->second.quarantine().ok())
+                        quarantine = journal->second.quarantine();
                 }
         if (!quarantine.ok()) {
             result.state = OperationState::RestoreFailed;
@@ -378,53 +416,102 @@ struct Engine::Impl::Pass {
                 return refuse(result,
                               make_error(ErrorCode::ExpectationFailed, "Original-value expectation failed"));
         }
-        candidates.push_back({operation, &storage, std::move(bound.region), std::move(desired).value(),
+        candidates.push_back({operation, &storage, bound.region, std::move(desired).value(),
                               std::move(current).value(), &result});
+    }
+
+    void begin_anew(const Operation& operation, Storage& storage, const Region& region,
+                    const std::vector<std::uint8_t>& current) {
+
+        if (storage.whole &&
+            (storage.whole->parts.size() != 1 || storage.whole->parts.begin()->first != region.part))
+            return;
+        if (!engine.acknowledge(storage, region, current, true))
+            return;
+        for (const auto& user : storage.users)
+            if (auto& other = user.binding();
+                &other != &operation.binding() && !other.fresh &&
+                user.assignment().drift_policy == DriftPolicy::PreserveExternalChange &&
+                (region.whole_value ||
+                 overlap(region.offset, region.byte_mask, other.region->offset, other.region->byte_mask))) {
+                other.passed = true;
+                other.over |= !user.assignment().lasts.empty();
+            }
     }
     static Error mixed_storage() {
         return make_error(ErrorCode::InvalidArgument, "Incompatible physical storage certificate");
     }
 
     void choose() {
-        std::sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) {
-            const auto& [a_owner, a_set, a_index] = left.operation;
-            const auto& [b_owner, b_set, b_index] = right.operation;
-            const auto &a = a_owner->info, &b = b_owner->info;
-            return std::tie(a.priority, a.ordering_key, a.id, a_set->patch.order, a_set->patch.id, a_index) >
-                   std::tie(b.priority, b.ordering_key, b.id, b_set->patch.order, b_set->patch.id, b_index);
-        });
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const auto& left, const auto& right) { return right.operation.weaker(left.operation); });
         for (auto& candidate : candidates) {
-            const auto& region = candidate.region;
-            auto& winners = candidate.storage->visit->winners;
-            const auto found = std::find_if(winners.begin(), winners.end(), [&](const auto* winner) {
-                const auto& other = winner->region;
-                return region.whole_value != other.whole_value ||
-                       (region.whole_value
-                            ? same_part(region, other)
-                            : overlap(region.offset, region.byte_mask, other.offset, other.byte_mask));
-            });
-            if (found == winners.end()) {
+            if (candidate.operation.binding().passed) {
+                refuse(*candidate.result, make_error(ErrorCode::ExternalChange, left_alone));
+                candidate.result->state = OperationState::Drifted;
+                candidate.result->drift_detected = true;
+                continue;
+            }
+            const auto& region = *candidate.region;
+            auto& storage = *candidate.storage;
+            const auto winner_in = [&](const Storage& other) -> Candidate* {
+                if (!other.visit)
+                    return nullptr;
+                const auto& winners = other.visit->winners;
+                const auto found = std::find_if(winners.begin(), winners.end(), [&](const auto* winner) {
+                    const auto& taken = *winner->region;
+                    return region.whole_value != taken.whole_value ||
+                           (region.whole_value
+                                ? same_part(region, taken)
+                                : overlap(region.offset, region.byte_mask, taken.offset, taken.byte_mask));
+                });
+                return found == winners.end() ? nullptr : *found;
+            };
+            auto* found = winner_in(storage);
+            if (!found && storage.outer)
+                found = winner_in(*storage.outer);
+            for (auto entry = storage.entries.begin(); !found && entry != storage.entries.end(); ++entry)
+                found = winner_in(**entry);
+            if (!found) {
                 candidate.winner = &candidate;
-                winners.push_back(&candidate);
-            } else if ((*found)->region.whole_value != region.whole_value)
+                storage.visit->winners.push_back(&candidate);
+            } else if (found->region->whole_value != region.whole_value)
                 refuse(*candidate.result, mixed_storage());
             else
-                candidate.winner = *found;
+                candidate.winner = found;
+        }
+        for (auto& visit : visits) {
+            const auto lost_in = [&](const Storage* other) {
+                return other && other->whole &&
+                       std::any_of(visit.winners.begin(), visit.winners.end(), [&](const auto* winner) {
+                           return std::any_of(other->whole->parts.begin(), other->whole->parts.end(),
+                                              [&](const auto& part) {
+                                                  return same_part(*winner->region, *part.second.region);
+                                              });
+                       });
+            };
+            visit.waits = lost_in(visit.storage->outer) ||
+                          std::any_of(visit.storage->entries.begin(), visit.storage->entries.end(), lost_in);
         }
 
         for (auto& visit : visits)
             for (const auto& user : visit.storage->users) {
-                if (operations.contains(user))
+                if (operations.contains(user) || user.binding().passed)
                     continue;
                 const auto state = engine.result(user).state;
                 if (state == OperationState::Applied || state == OperationState::AlreadyEffective ||
                     state == OperationState::Shadowed || state == OperationState::Drifted)
-                    claim(visit, user.binding().region);
+                    claim(visit, *user.binding().region);
             }
     }
     static void claim(Visit& visit, const Region& region) {
-        for (std::size_t i = 0; i < region.byte_mask.size(); ++i)
-            visit.found[region.offset + i].claimed |= region.byte_mask[i];
+        if (region.whole_value)
+            visit.claimed = true;
+        else
+            for (std::size_t i = 0; i < region.byte_mask.size(); ++i)
+                if (const auto journal = visit.storage->bytes.find(region.offset + i);
+                    journal != visit.storage->bytes.end())
+                    journal->second.claimed |= region.byte_mask[i];
     }
 
     void apply(Candidate& candidate) {
@@ -432,14 +519,20 @@ struct Engine::Impl::Pass {
         auto& visit = *storage.visit;
         auto& result = *candidate.result;
         const auto& winner = *candidate.winner;
+        const auto& region = *candidate.region;
         const bool selected = &winner == &candidate;
         result.effective_owner = winner.operation.owner->token;
-        result.effective_set = winner.operation.set->patch.id;
-        result.effective_revision = winner.operation.set->patch.revision;
+        if (!provider(storage).stores()) {
+            if (selected)
+                result.state = OperationState::Applied;
+            else
+                shadow(candidate);
+            return;
+        }
         if (selected)
-            claim(visit, candidate.region);
+            claim(visit, region);
         bool suspended = false;
-        if (candidate.region.whole_value) {
+        if (region.whole_value) {
             result.drift_detected = visit.found[0].drifted != 0;
             suspended = storage.whole && storage.whole->suspended;
 
@@ -447,9 +540,9 @@ struct Engine::Impl::Pass {
                                          [&](const auto& item) { return !visit.keeps(item.first); }))
                 visit.found[0].skipped = true;
         } else
-            for (std::size_t i = 0; i < candidate.region.byte_mask.size(); ++i) {
-                const auto offset = candidate.region.offset + i;
-                const auto mask = candidate.region.byte_mask[i];
+            for (std::size_t i = 0; i < region.byte_mask.size(); ++i) {
+                const auto offset = region.offset + i;
+                const auto mask = region.byte_mask[i];
                 if (const auto found = visit.found.find(offset); found != visit.found.end())
                     result.drift_detected |= (found->second.drifted & mask) != 0;
                 if (const auto journal = storage.bytes.find(offset); journal != storage.bytes.end())
@@ -459,19 +552,23 @@ struct Engine::Impl::Pass {
         if (suspended) {
             result.state = OperationState::Drifted;
             result.error = make_error(ErrorCode::ExternalChange, left_alone);
-        } else if (!selected) {
-
-            const bool same = candidate.region.offset == winner.region.offset &&
-                              candidate.region.byte_mask == winner.region.byte_mask &&
-                              candidate.desired.bytes == winner.desired.bytes &&
-                              candidate.desired.mask == winner.desired.mask;
-            result.state = OperationState::Shadowed;
-            result.error.message =
-                "won by " + winner.operation.owner->info.id + (same ? " (same value)" : "");
-        } else if (!candidate.region.whole_value)
+        } else if (!selected)
+            shadow(candidate);
+        else if (!region.whole_value)
             apply_bytes(candidate);
         else if (visit.winners.front() == &candidate)
             apply_whole(visit);
+    }
+    static void shadow(Candidate& candidate) {
+        const auto& winner = *candidate.winner;
+
+        const bool same = candidate.region->offset == winner.region->offset &&
+                          candidate.region->byte_mask == winner.region->byte_mask &&
+                          candidate.desired.bytes == winner.desired.bytes &&
+                          candidate.desired.mask == winner.desired.mask;
+        candidate.result->state = OperationState::Shadowed;
+        candidate.result->error.message =
+            "won by " + winner.operation.owner->info.id + (same ? " (same value)" : "");
     }
     static void fail(Candidate& claim, const Error& error, OperationState failed) {
         claim.result->state = error.code == ErrorCode::TargetExpired ? OperationState::TargetExpired : failed;
@@ -479,24 +576,23 @@ struct Engine::Impl::Pass {
     }
     void apply_bytes(Candidate& candidate) {
         auto& storage = *candidate.storage;
-        const auto& region = candidate.region;
+        const auto& claim = candidate.region;
+        const auto& region = *claim;
         const auto& assignment = candidate.operation.assignment();
 
         if (const auto error = validate(storage, region); !error.ok())
             return fail(candidate, error, OperationState::Rejected);
         const bool equal = mask_equal(candidate.current, candidate.desired.bytes, region.byte_mask);
 
-        const auto claim = std::make_shared<const Region>(region);
-        std::vector<Journal*> journals;
-        for (std::size_t i = 0; i < region.byte_mask.size(); ++i) {
-            const auto [journal, added] = storage.bytes.try_emplace(region.offset + i);
-            if (added) {
+        const auto journals =
+            storage.bytes.claim(region.offset, region.byte_mask.size(), [&](std::size_t i, Journal& journal) {
                 ++engine.journal_bytes;
-                journal->second.source = claim;
-                journal->second.baseline = journal->second.last = candidate.current[i];
-            }
-            journal->second.mask |= region.byte_mask[i];
-            journals.push_back(&journal->second);
+                journal.source = claim;
+                journal.baseline = journal.last = candidate.current[i];
+            });
+        for (std::size_t i = 0; i < region.byte_mask.size(); ++i) {
+            journals[i].second.mask |= region.byte_mask[i];
+            journals[i].second.claimed |= region.byte_mask[i];
         }
         if (!equal)
             if (const auto error = write(storage, region, candidate.desired.bytes); !error.ok()) {
@@ -508,19 +604,18 @@ struct Engine::Impl::Pass {
         const auto put = [](std::uint8_t& bits, std::uint8_t mask, unsigned value) {
             bits = static_cast<std::uint8_t>((bits & ~mask) | (value & mask));
         };
-        for (std::size_t i = 0; i < journals.size(); ++i) {
-            auto& journal = *journals[i];
+        Claim older;
+        for (std::size_t i = 0; i < region.byte_mask.size(); ++i) {
+            auto& journal = journals[i].second;
             const auto mask = region.byte_mask[i];
+            if (journal.source != claim && (journal.source == older || *journal.source == region))
+                older = std::exchange(journal.source, claim);
             put(journal.last, mask, candidate.desired.bytes[i]);
             put(journal.preserve, mask, preserve ? 0xFF : 0);
             put(journal.no_restore, mask, assignment.restore_policy == RestorePolicy::NoRestore ? 0xFF : 0);
             for (unsigned bit = 0; bit < 8; ++bit)
-                if (mask & (1u << bit)) {
-                    if (preserve)
-                        journal.preserve_scopes.set(bit, claim);
-                    else
-                        journal.preserve_scopes.reset(bit);
-                }
+                if (mask & (1u << bit))
+                    journal.scope(bit, preserve ? claim : Claim{});
         }
         candidate.result->state = equal ? OperationState::AlreadyEffective : OperationState::Applied;
     }
@@ -536,8 +631,8 @@ struct Engine::Impl::Pass {
                 visit.found[0].skipped = true;
                 return true;
             }
-            const auto original = provider.decode(part.region, record.baseline);
-            auto next = original ? provider.prepare_on(part.region, original.value(), bytes)
+            const auto original = provider.decode(*part.region, record.baseline);
+            auto next = original ? provider.prepare_on(*part.region, original.value(), bytes)
                                  : Result<EncodedValue>(original.error());
             if (!next) {
                 visit.found[0].failure = next.error();
@@ -554,15 +649,24 @@ struct Engine::Impl::Pass {
         auto& provider = this->provider(storage);
         std::vector<Candidate*> valid;
         for (auto* claim : visit.winners)
-            if (const auto error = validate(storage, claim->region); error.ok())
+            if (const auto error = validate(storage, *claim->region); error.ok())
                 valid.push_back(claim);
             else
                 fail(*claim, error, OperationState::Rejected);
         if (valid.empty())
             return;
+        if (visit.waits) {
+            for (auto* claim : valid) {
+                fail(*claim,
+                     make_error(ErrorCode::NotReady, "what another mod changed there goes back first"),
+                     OperationState::Prepared);
+                waiting.push_back(claim->operation);
+            }
+            return;
+        }
         const auto& current = valid.front()->current;
         if (!storage.whole) {
-            auto& journal = storage.whole.emplace();
+            auto& journal = *(storage.whole = std::make_unique<WholeJournal>());
             journal.region = valid.front()->region;
             journal.baseline = journal.last = current;
             engine.journal_bytes += current.size();
@@ -573,7 +677,7 @@ struct Engine::Impl::Pass {
             const auto& assignment = claim->operation.assignment();
             record.preserve |= assignment.drift_policy == DriftPolicy::PreserveExternalChange;
             record.parts.insert_or_assign(
-                claim->region.part,
+                claim->region->part,
                 WholeJournal::Part{claim->region, assignment.restore_policy == RestorePolicy::NoRestore});
         }
         auto parts = record.parts;
@@ -584,7 +688,7 @@ struct Engine::Impl::Pass {
         else
             for (const auto* claim : valid) {
                 auto next = timed(report.prepare_us, [&] {
-                    return provider.prepare_on(claim->region, claim->operation.assignment().value, desired);
+                    return provider.prepare_on(*claim->region, claim->operation.assignment().value, desired);
                 });
                 if (!next) {
                     error = next.error();
@@ -594,7 +698,7 @@ struct Engine::Impl::Pass {
             }
 
         if (error.ok() && (desired != current || record.uncertain)) {
-            error = write(storage, valid.front()->region, desired);
+            error = write(storage, *valid.front()->region, desired);
             record.uncertain = !error.ok() && error.code != ErrorCode::ExpectationFailed;
         }
         if (!error.ok()) {
@@ -602,7 +706,7 @@ struct Engine::Impl::Pass {
 
             const bool refused = error.code == ErrorCode::ExpectationFailed;
             if (refused)
-                visit.found[0].claimed = 0;
+                visit.claimed = false;
             else
                 visit.found[0].failure = error;
             for (auto* claim : valid)
@@ -624,7 +728,7 @@ struct Engine::Impl::Pass {
         auto& storage = *visit.storage;
         auto& journal = *storage.whole;
         auto& found = visit.found[0];
-        if (found.claimed || !journal.quarantine.ok())
+        if (visit.claimed || !journal.quarantine.ok())
             return;
         const auto lasting = [](const auto& item) {
             return item.second.no_restore;
@@ -634,19 +738,19 @@ struct Engine::Impl::Pass {
             engine.forget_whole(storage);
             return;
         }
-        auto error = validate(storage, journal.region);
+        auto error = validate(storage, *journal.region);
         if (error.code == ErrorCode::TargetExpired) {
             expire_whole(visit);
             return;
         }
         if (error.ok())
-            error = restorable(journal.region);
+            error = restorable(*journal.region);
         auto restored = journal.baseline;
         auto parts = journal.parts;
 
         if (error.ok() && !journal.uncertain &&
-            (found.changed || std::any_of(parts.begin(), parts.end(), lasting))) {
-            auto current = read(storage, journal.region);
+            (found.changed || !storage.entries.empty() || std::any_of(parts.begin(), parts.end(), lasting))) {
+            auto current = read(storage, *journal.region);
             if (current) {
                 restored = put_back(visit, std::move(current).value());
                 if (!journal.parts.empty())
@@ -655,7 +759,7 @@ struct Engine::Impl::Pass {
                 error = current.error();
         }
         if (error.ok()) {
-            error = write(storage, journal.region, restored);
+            error = write(storage, *journal.region, restored);
             journal.uncertain |= !error.ok();
         }
         if (error.ok()) {
@@ -669,18 +773,12 @@ struct Engine::Impl::Pass {
 
     void release_bytes(Visit& visit) {
         auto& storage = *visit.storage;
-        for (auto item = storage.bytes.begin(); item != storage.bytes.end();) {
-            auto& [offset, journal] = *item;
-            if (!visit.includes(offset, journal.mask) || !journal.quarantine.ok()) {
-                ++item;
+        for (auto& [offset, journal] : storage.bytes) {
+            const auto released =
+                static_cast<std::uint8_t>(journal.mask & ~std::exchange(journal.claimed, std::uint8_t{}));
+            if (!released || !visit.includes(offset, journal.mask) || !journal.quarantine().ok())
                 continue;
-            }
             auto& found = visit.found[offset];
-            const auto released = static_cast<std::uint8_t>(journal.mask & ~found.claimed);
-            if (!released) {
-                ++item;
-                continue;
-            }
 
             journal.suspended |= static_cast<std::uint8_t>(released & journal.preserve & found.drifted);
             const auto abandoned =
@@ -689,7 +787,7 @@ struct Engine::Impl::Pass {
             if (const auto restore = static_cast<std::uint8_t>(released & ~abandoned)) {
                 auto error = validate(storage, slice_of(journal, offset, journal.mask));
                 if (error.code == ErrorCode::TargetExpired) {
-                    item = expire_byte(visit, item);
+                    expire_byte(visit, offset, journal);
                     continue;
                 }
                 if (error.ok())
@@ -697,11 +795,14 @@ struct Engine::Impl::Pass {
                 if (error.ok())
                     error = write(storage, slice_of(journal, offset, restore), {&journal.baseline, 1});
                 if (!error.ok()) {
-                    journal.quarantine = error;
+                    journal.quarantine(error);
                     found.failure = std::move(error);
-                    ++item;
                     continue;
                 }
+            }
+            if (released == journal.mask) {
+                engine.forget(journal);
+                continue;
             }
             journal.mask &= static_cast<std::uint8_t>(~released);
             journal.suspended &= journal.mask;
@@ -709,12 +810,9 @@ struct Engine::Impl::Pass {
             journal.no_restore &= journal.mask;
             for (unsigned bit = 0; bit < 8; ++bit)
                 if (!(journal.mask & (1u << bit)))
-                    journal.preserve_scopes.reset(bit);
-            if (journal.mask)
-                ++item;
-            else
-                item = engine.forget_byte(storage, item);
+                    journal.scope(bit, {});
         }
+        storage.bytes.sweep();
     }
 
     bool includes(const Service* service) const {
@@ -726,7 +824,7 @@ struct Engine::Impl::Pass {
         result.error = {};
         if (!binding.storage)
             return;
-        const auto& region = binding.region;
+        const auto& region = *binding.region;
         const auto& found = binding.storage->visit->found;
         for (std::size_t i = 0; i < region.byte_mask.size(); ++i) {
             const auto at = found.find(region.offset + i);
@@ -767,6 +865,17 @@ struct Engine::Impl::Pass {
                 done.push_back(removal.request);
             return !waits;
         });
+        for (const auto& [operation, bound] : operations)
+            if (auto& binding = operation.binding(); binding.over) {
+                auto& result = engine.result(operation);
+                removed(result, binding);
+                if (result.state == OperationState::TargetExpired)
+                    result.state = OperationState::Removed;
+                if (binding.storage && !pending(result.state)) {
+                    binding.storage->users.erase(operation);
+                    binding.storage = nullptr;
+                }
+            }
         for (auto& [request, result, outcome] : before) {
 
             if (outcome.state == OperationState::Applied && result->state == OperationState::AlreadyEffective)
@@ -797,11 +906,28 @@ struct Engine::Impl::Pass {
             auto& storage = *visits.back().storage;
             visits.pop_back();
             storage.visit = nullptr;
-            if (storage.unused())
-                storage.service->storages.erase(storage.service->storages.find(*storage.key));
+            if (!storage.unused())
+                continue;
+            auto& storages = storage.service->storages;
+            auto* const outer = storage.outer;
+            if (outer)
+                outer->entries.erase(&storage);
+            storages.erase(storages.find(*storage.key));
+            if (outer && !outer->visit && outer->unused())
+                storages.erase(storages.find(*outer->key));
         }
     }
 };
+
+ReconcileReport Engine::Impl::pass(const std::vector<Service*>& looks_at, std::vector<Operation> due) {
+    ReconcileReport report;
+    for (int turn = 0; turn < 2 && (!turn || !due.empty()); ++turn) {
+        Pass one(*this, looks_at);
+        report += one.run(std::move(due));
+        due = std::move(one.waiting);
+    }
+    return report;
+}
 
 ReconcileReport& ReconcileReport::operator+=(const ReconcileReport& next) {
     active_operations = next.active_operations;
@@ -819,12 +945,16 @@ ReconcileReport& ReconcileReport::operator+=(const ReconcileReport& next) {
 }
 ReconcileReport Engine::reconcile(std::span<const std::string_view> providers,
                                   std::chrono::steady_clock::time_point deadline) {
-
-    constexpr std::size_t slice = 16;
-    const bool sliced = deadline != std::chrono::steady_clock::time_point::max();
-    if (!sliced)
+    const bool timed = deadline != std::chrono::steady_clock::time_point::max();
+    if (!timed)
         retry(providers);
     const auto services = impl_->selected(providers);
+
+    const bool defines = std::all_of(services.begin(), services.end(), [](const auto* service) {
+        return service->provider->logical_definition();
+    });
+
+    const auto slice = timed ? std::size_t{16} : defines ? std::size_t{256} : std::size_t(-1);
     ReconcileReport report;
     bool unfinished;
     do {
@@ -835,14 +965,14 @@ ReconcileReport Engine::reconcile(std::span<const std::string_view> providers,
                 if (turn >= Impl::retry_turn)
                     break;
 
-                if (sliced && due.size() >= slice && operation.set != due.back().set) {
+                if (due.size() >= slice && (!timed || operation.set != due.back().set)) {
                     unfinished = true;
                     break;
                 }
                 due.push_back(operation);
             }
-        report += Impl::Pass(*impl_, services).run(std::move(due));
-    } while (unfinished && std::chrono::steady_clock::now() < deadline);
+        report += impl_->pass(services, std::move(due));
+    } while (unfinished && (!timed || std::chrono::steady_clock::now() < deadline));
     report.unfinished = unfinished;
     return report;
 }
@@ -854,7 +984,7 @@ ReconcileReport Engine::reconcile_target(std::string_view provider, std::string_
         if (const auto found = service->targets.find(std::string(target)); found != service->targets.end())
             std::copy_if(found->second.begin(), found->second.end(), std::back_inserter(due),
                          [](const auto& operation) { return operation.binding().turn != 0; });
-    return Impl::Pass(*impl_, services).run(std::move(due));
+    return impl_->pass(services, std::move(due));
 }
 
 }

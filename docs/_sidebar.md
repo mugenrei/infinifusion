@@ -34,12 +34,22 @@
   * [Model, lines, fusion scene](/assets/demon-setup.md)
   * [Names and profiles](/assets/names-and-profiles.md)
   * [Skills](/assets/skills/SkillData.md)
+  * [The line a skill shows](/assets/skills/SkillInfoData.md)
   * [Special fusions](/assets/fusion/UniteTable.md)
   * [Miracles](/assets/miracles/GodParameterDataTable.md)
   * [Negotiation](/assets/battle/TalkBaseData.md)
   * [The Magatsuhi gauge](/assets/battle/BattleCalcTable.md)
+  * [Demons on the map](/assets/battle/EncountData.md)
+  * [Battles of the story](/assets/battle/EventEncountData.md)
+  * [Rules of bosses](/assets/battle/BossFlag.md)
+  * [Scenes in a battle](/assets/battle/BattleEventTable.md)
+  * [Items](/assets/items/ItemTable.md)
+  * [The shop](/assets/items/ShopTable.md)
   * [Quests](/assets/quests/MissionTable.md)
-  * [Cameras](/assets/cameras.md)
+  * [Demon navigators](/assets/map/NaviDevilData.md)
+  * [Abscesses](/assets/map/D_BaseTable.md)
+  * [The camera on the map](/assets/map/CameraSettingsTable.md)
+  * [Cameras of the menus](/assets/cameras.md)
   * [Demon Haunt](/assets/demon-haunt.md)
 
 * IDs
@@ -59,6 +69,7 @@
 * Lua
   * [Your first script](/lua/first-script.md)
   * [Ask, change, call, watch](/lua/game.md)
+  * [Battles](/lua/battles.md)
   * [Fast and correct](/lua/timing.md)
 
 * <a href="#/game/" data-nosearch>The game's functions and rules</a>

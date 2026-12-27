@@ -5,18 +5,12 @@
 #include "unreal/reflected_name.hpp"
 #include "unreal/property_chain.hpp"
 #include "platform/services.hpp"
-#include <charconv>
-#include <cctype>
 #include <limits>
 #include <stdexcept>
 
 namespace infinifusion::unreal {
 using namespace platform;
 namespace {
-struct PathSegment {
-    std::string name;
-    std::optional<std::size_t> index;
-};
 std::uint8_t* byte_offset(const void* base, std::size_t delta) noexcept {
     const auto address = reinterpret_cast<std::uintptr_t>(base);
     if (!address || delta > std::numeric_limits<std::uintptr_t>::max() - address)
@@ -33,57 +27,6 @@ bool is_asset_class(ReflectionBindings& runtime, const void* object, std::string
 
 bool is_script_message_asset(ReflectionBindings& runtime, const void* object) {
     return is_asset_class(runtime, object, "/Script/Project.ScriptMessageAsset");
-}
-
-std::optional<std::vector<PathSegment>> parse_property_path(std::string_view path, std::string& error) {
-    std::vector<PathSegment> segments;
-    std::size_t cursor{};
-    while (cursor < path.size()) {
-        const auto name_begin = cursor;
-        while (cursor < path.size() && path[cursor] != '.' && path[cursor] != '[')
-            ++cursor;
-        if (cursor == name_begin) {
-            error = "empty property path segment";
-            return std::nullopt;
-        }
-        PathSegment segment;
-        segment.name = std::string(path.substr(name_begin, cursor - name_begin));
-        if (cursor < path.size() && path[cursor] == '[') {
-            ++cursor;
-            const auto index_begin = cursor;
-            while (cursor < path.size() && std::isdigit(static_cast<unsigned char>(path[cursor])))
-                ++cursor;
-            if (index_begin == cursor || cursor >= path.size() || path[cursor] != ']') {
-                error = "array index must be an unsigned integer in brackets";
-                return std::nullopt;
-            }
-            std::size_t index{};
-            const auto conversion = std::from_chars(path.data() + index_begin, path.data() + cursor, index);
-            if (conversion.ec != std::errc{}) {
-                error = "array index is out of range";
-                return std::nullopt;
-            }
-            segment.index = index;
-            ++cursor;
-        }
-        segments.emplace_back(std::move(segment));
-        if (cursor == path.size())
-            break;
-        if (path[cursor] != '.') {
-            error = "expected '.' between property path segments";
-            return std::nullopt;
-        }
-        ++cursor;
-        if (cursor == path.size()) {
-            error = "property path cannot end with '.'";
-            return std::nullopt;
-        }
-    }
-    if (segments.empty()) {
-        error = "property path is empty";
-        return std::nullopt;
-    }
-    return segments;
 }
 
 void* find_field(ReflectionBindings& runtime, const void* struct_type, std::string_view requested) {
@@ -139,10 +82,15 @@ void* match_property(ReflectionBindings& runtime, const void* struct_type, std::
 
 std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_struct, void* row_data,
                                          std::string_view requested_path, std::string& error,
-                                         bool capture_trace, bool allow_complete, void* standalone_root) {
-    auto segments = parse_property_path(requested_path, error);
-    if (!segments)
+                                         bool capture_trace, bool allow_complete, void* standalone_root,
+                                         const MapEntries& entry) {
+    auto path = core::PropertyPath::parse(requested_path);
+    if (!path) {
+        error = path.error().message;
         return std::nullopt;
+    }
+    using Kind = core::PathSegment::Kind;
+    auto& segments = path->segments;
     void* current_struct = row_struct;
     auto* current_data = reinterpret_cast<std::uint8_t*>(row_data);
     std::string canonical;
@@ -152,11 +100,19 @@ std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_
         error = "missing root structure/storage";
         return std::nullopt;
     }
-    for (std::size_t segment_index = 0; segment_index < segments->size(); ++segment_index) {
-        const auto& segment = (*segments)[segment_index];
-        void* property = match_property(runtime, current_struct, segment.name, error);
+    for (std::size_t next = 0; next < segments.size();) {
+        const bool first = next == 0;
+        void* property = match_property(runtime, current_struct, segments[next++].field, error);
         if (!property)
             return std::nullopt;
+
+        auto* const pick =
+            next < segments.size() && segments[next].kind != Kind::Field ? &segments[next++] : nullptr;
+        if (next < segments.size() && segments[next].kind != Kind::Field) {
+            error = "a path picks one element of a property";
+            return std::nullopt;
+        }
+        const auto* const index = pick && pick->kind == Kind::Index ? &pick->index : nullptr;
         auto info = runtime.property(property);
         if (info.offset < 0 || info.element_size <= 0 || info.array_dim <= 0) {
             error = "property '" + info.name + "' has invalid runtime layout";
@@ -180,13 +136,19 @@ std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_
         if (!canonical.empty())
             canonical.push_back('.');
         canonical += info.name;
-        const bool last = segment_index + 1 == segments->size();
-        const bool complete = allow_complete && last && !segment.index;
-        if (segment_index == 0 && standalone_root && property != standalone_root) {
+        const bool last = next == segments.size();
+        const bool complete = allow_complete && last && !pick;
+        if (pick && !index && info.type != "MapProperty") {
+            error = "'" + info.name + "' has no entry named " + pick->field +
+                    (info.type == "ArrayProperty" || info.array_dim > 1 ? "; a list counts from 0"
+                                                                        : ", it is no map");
+            return std::nullopt;
+        }
+        if (first && standalone_root && property != standalone_root) {
             error = "standalone storage does not match the requested root property";
             return std::nullopt;
         }
-        auto* value_address = segment_index == 0 && standalone_root
+        auto* value_address = first && standalone_root
                                   ? current_data
                                   : byte_offset(current_data, static_cast<std::size_t>(info.offset));
         if (!value_address) {
@@ -195,28 +157,27 @@ std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_
         }
 
         if (info.array_dim > 1 && !complete) {
-            if (!segment.index) {
+            if (!index) {
                 error = "static array property '" + info.name + "' requires an index";
                 return std::nullopt;
             }
-            if (*segment.index >= static_cast<std::size_t>(info.array_dim)) {
+            if (*index >= static_cast<std::size_t>(info.array_dim)) {
                 error = "static array index is outside '" + info.name + "'";
                 return std::nullopt;
             }
-            value_address =
-                byte_offset(value_address, *segment.index * static_cast<std::size_t>(info.element_size));
+            value_address = byte_offset(value_address, *index * static_cast<std::size_t>(info.element_size));
             if (!value_address) {
                 error = "static array address overflow";
                 return std::nullopt;
             }
-            canonical += '[' + std::to_string(*segment.index) + ']';
-        } else if (segment.index && info.type != "ArrayProperty") {
+            canonical += '[' + std::to_string(*index) + ']';
+        } else if (index && info.type != "ArrayProperty" && info.type != "MapProperty") {
             error = "non-array property '" + info.name + "' cannot have an index";
             return std::nullopt;
         }
 
         if (info.type == "ArrayProperty" && !complete) {
-            if (!segment.index) {
+            if (!index) {
                 error = "dynamic array property '" + info.name + "' requires an existing element index";
                 return std::nullopt;
             }
@@ -224,7 +185,7 @@ std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_
             void* inner =
                 safe_read_at<void*>(property, runtime.reflection_layout().property_inner).value_or(nullptr);
             if (!header || !inner || header->num < 0 || header->max < header->num ||
-                *segment.index >= static_cast<std::size_t>(header->num) || !header->data) {
+                *index >= static_cast<std::size_t>(header->num) || !header->data) {
                 error = "dynamic array index is outside '" + info.name + "'";
                 return std::nullopt;
             }
@@ -246,14 +207,35 @@ std::optional<ResolvedLeaf> resolve_leaf(ReflectionBindings& runtime, void* row_
                 error = "dynamic array byte size overflow";
                 return std::nullopt;
             }
-            value_address = byte_offset(header->data, *segment.index * stride);
+            value_address = byte_offset(header->data, *index * stride);
             if (!value_address) {
                 error = "dynamic array address overflow";
                 return std::nullopt;
             }
-            canonical += '[' + std::to_string(*segment.index) + ']';
+            canonical += '[' + std::to_string(*index) + ']';
             property = inner;
             info = inner_info;
+        } else if (info.type == "MapProperty" && !complete) {
+            if (!pick || !entry) {
+                error = pick ? "an entry of a map cannot be named here"
+                             : "'" + info.name + "' is a map: name an entry of it, " + info.name + "[key]";
+                return std::nullopt;
+            }
+            value_address = static_cast<std::uint8_t*>(entry(property, value_address, *pick));
+            const auto named = core::PropertyPath{{*pick}}.string();
+            if (!value_address) {
+                error = info.name + " has no entry " + named;
+                return std::nullopt;
+            }
+            dynamic_storage = true;
+            canonical += named;
+            property =
+                safe_read_at<void*>(property, runtime.reflection_layout().property_second).value_or(nullptr);
+            if (!property) {
+                error = "map '" + info.name + "' has no value property";
+                return std::nullopt;
+            }
+            info = runtime.property(property);
         }
 
         if (last) {

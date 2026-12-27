@@ -39,16 +39,19 @@ core::Result<ObjectIdentity> identify(ReflectionBindings& bindings, void* object
     if (state == AssetState::Loading && !(record->flags & object_flag::need_postload))
         return refuse("its loading has already ended" + described());
 
-    if (slot->flags & slot_flag::async &&
-        (state == AssetState::Loaded || !loaded || !(slot->flags & slot_flag::async_loading)))
+    if (slot->flags & slot_flag::async_loading && (state == AssetState::Loaded || !loaded))
         return refuse("the loading thread still owns it" + described());
     if (state == AssetState::Loaded && !slot->serial)
         return refuse("it has no serial, so it cannot be told from a new object in its place" + described());
-    return ObjectIdentity{object,        registry->header.objects,
-                          record->klass, record->outer,
-                          record->name,  record->index,
-                          slot->serial,  record->flags,
-                          slot->flags};
+    return ObjectIdentity{object,
+                          registry->header.objects,
+                          record->klass,
+                          record->outer,
+                          record->name,
+                          record->index,
+                          slot->serial,
+                          record->flags,
+                          slot->flags & ~(slot_flag::async | slot_flag::async_loading)};
 }
 
 bool Quarantine::holds(const ObjectIdentity& now) {
@@ -81,6 +84,8 @@ std::uint32_t import_fields(ReflectionBindings& bindings, ManagedValueBridge& va
             throw std::runtime_error("row field layout invalid: " + name);
         try {
             values.import(field, *text, static_cast<std::uint8_t*>(row) + info.offset, owner);
+        } catch (const NotLoaded&) {
+            throw;
         } catch (const std::exception& error) {
             throw std::runtime_error(name + ": " + error.what());
         }

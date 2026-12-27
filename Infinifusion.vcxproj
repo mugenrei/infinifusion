@@ -155,19 +155,25 @@
     <ClInclude Include="src\core\path_identity.hpp" />
     <ClInclude Include="src\core\provider.hpp" />
     <ClInclude Include="src\core\result.hpp" />
+    <ClInclude Include="src\core\shared.hpp" />
     <ClInclude Include="src\core\suggest.hpp" />
     <ClInclude Include="src\core\table_patch.hpp" />
     <ClInclude Include="src\core\tbcr_patch.hpp" />
     <ClInclude Include="src\core\value.hpp" />
+    <ClInclude Include="src\formats\description.hpp" />
     <ClInclude Include="src\formats\id_spaces.hpp" />
+    <ClInclude Include="src\formats\ini.hpp" />
     <ClInclude Include="src\formats\json.hpp" />
     <ClInclude Include="src\formats\message_number.hpp" />
     <ClInclude Include="src\formats\tbcr.hpp" />
     <ClInclude Include="src\formats\tbcr_schema.hpp" />
     <ClInclude Include="src\formats\text_languages.hpp" />
+    <ClInclude Include="src\game\battle.hpp" />
     <ClInclude Include="src\game\constants.hpp" />
+    <ClInclude Include="src\game\demon_pairs.hpp" />
     <ClInclude Include="src\game\facts.hpp" />
     <ClInclude Include="src\game\libraries.hpp" />
+    <ClInclude Include="src\game\save_part.hpp" />
     <ClInclude Include="src\game\stat_items.hpp" />
     <ClInclude Include="src\game\unit.hpp" />
     <ClInclude Include="src\game\unit_cap.hpp" />
@@ -176,12 +182,14 @@
     <ClInclude Include="src\host\capture_service.hpp" />
     <ClInclude Include="src\host\client_session.hpp" />
     <ClInclude Include="src\host\definitions.hpp" />
-    <ClInclude Include="src\host\description.hpp" />
     <ClInclude Include="src\host\event_script.hpp" />
     <ClInclude Include="src\host\game_services.hpp" />
     <ClInclude Include="src\host\mod_client.hpp" />
+    <ClInclude Include="src\host\mod_functions.hpp" />
     <ClInclude Include="src\host\mods.hpp" />
     <ClInclude Include="src\host\object_search.hpp" />
+    <ClInclude Include="src\host\save_data.hpp" />
+    <ClInclude Include="src\host\settings.hpp" />
     <ClInclude Include="src\host\tbcr_service.hpp" />
     <ClInclude Include="src\host\values.hpp" />
     <ClInclude Include="src\platform\filesystem.hpp" />
@@ -220,6 +228,7 @@
     <ClInclude Include="src\unreal\function_dispatch.hpp" />
     <ClInclude Include="src\unreal\function_hooks.hpp" />
     <ClInclude Include="src\unreal\game_services.hpp" />
+    <ClInclude Include="src\unreal\inherited_values.hpp" />
     <ClInclude Include="src\unreal\library_names.hpp" />
     <ClInclude Include="src\unreal\managed_value_bridge.hpp" />
     <ClInclude Include="src\unreal\materials.hpp" />
@@ -227,9 +236,9 @@
     <ClInclude Include="src\unreal\mmi_source_publisher.hpp" />
     <ClInclude Include="src\unreal\object_discovery.hpp" />
     <ClInclude Include="src\unreal\object_inspection.hpp" />
+    <ClInclude Include="src\unreal\object_operations.hpp" />
     <ClInclude Include="src\unreal\object_property_provider.hpp" />
     <ClInclude Include="src\unreal\object_reflection.hpp" />
-    <ClInclude Include="src\unreal\object_serial.hpp" />
     <ClInclude Include="src\unreal\object_targets.hpp" />
     <ClInclude Include="src\unreal\property_chain.hpp" />
     <ClInclude Include="src\unreal\property_import.hpp" />
@@ -247,6 +256,7 @@
     <ClInclude Include="src\unreal\tbcr_source.hpp" />
     <ClInclude Include="src\unreal\value_operations.hpp" />
     <ClInclude Include="src\unreal\value_reader.hpp" />
+    <ClInclude Include="src\unreal\widgets.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="third_party\lua\lapi.c">
@@ -360,7 +370,10 @@
     <ClCompile Include="src\formats\tbcr.cpp" />
     <ClCompile Include="src\formats\tbcr_schema.cpp" />
     <ClCompile Include="src\formats\text_languages.cpp" />
+    <ClCompile Include="src\game\battle.cpp" />
     <ClCompile Include="src\game\constants.cpp" />
+    <ClCompile Include="src\game\demon_pairs.cpp" />
+    <ClCompile Include="src\game\save_part.cpp" />
     <ClCompile Include="src\game\unit.cpp" />
     <ClCompile Include="src\game\unit_cap.cpp" />
     <ClCompile Include="src\host\api_host.cpp" />
@@ -369,7 +382,10 @@
     <ClCompile Include="src\host\definitions.cpp" />
     <ClCompile Include="src\host\event_script.cpp" />
     <ClCompile Include="src\host\mod_client.cpp" />
+    <ClCompile Include="src\host\mod_functions.cpp" />
     <ClCompile Include="src\host\mods.cpp" />
+    <ClCompile Include="src\host\save_data.cpp" />
+    <ClCompile Include="src\host\settings.cpp" />
     <ClCompile Include="src\host\tbcr_service.cpp" />
     <ClCompile Include="src\host\values.cpp" />
     <ClCompile Include="src\platform\memory.cpp" />
@@ -386,7 +402,7 @@
     <ClCompile Include="src\runtime\windows\lifecycle_hooks.cpp" />
     <ClCompile Include="src\runtime\windows\log.cpp" />
     <ClCompile Include="src\runtime\windows\object_access.cpp" />
-    <ClCompile Include="src\runtime\windows\object_serial.cpp" />
+    <ClCompile Include="src\runtime\windows\object_operations.cpp" />
     <ClCompile Include="src\runtime\windows\rule_hooks.cpp" />
     <ClCompile Include="src\runtime\windows\runtime.cpp" />
     <ClCompile Include="src\runtime\windows\value_operations.cpp" />
@@ -397,15 +413,16 @@
     <ClCompile Include="src\unreal\engine_text.cpp" />
     <ClCompile Include="src\unreal\function_hooks.cpp" />
     <ClCompile Include="src\unreal\game_services.cpp" />
+    <ClCompile Include="src\unreal\inherited_values.cpp" />
     <ClCompile Include="src\unreal\managed_value_bridge.cpp" />
     <ClCompile Include="src\unreal\materials.cpp" />
     <ClCompile Include="src\unreal\message_definition_provider.cpp" />
     <ClCompile Include="src\unreal\mmi_source_publisher.cpp" />
     <ClCompile Include="src\unreal\object_discovery.cpp" />
     <ClCompile Include="src\unreal\object_inspection.cpp" />
+    <ClCompile Include="src\unreal\object_operations.cpp" />
     <ClCompile Include="src\unreal\object_property_provider.cpp" />
     <ClCompile Include="src\unreal\object_reflection.cpp" />
-    <ClCompile Include="src\unreal\object_serial.cpp" />
     <ClCompile Include="src\unreal\object_targets.cpp" />
     <ClCompile Include="src\unreal\property_chain.cpp" />
     <ClCompile Include="src\unreal\property_import.cpp" />
@@ -416,6 +433,7 @@
     <ClCompile Include="src\unreal\sparse_containers.cpp" />
     <ClCompile Include="src\unreal\table_definition_provider.cpp" />
     <ClCompile Include="src\unreal\value_reader.cpp" />
+    <ClCompile Include="src\unreal\widgets.cpp" />
   </ItemGroup>
   <ItemGroup>
     <MASM Include="src\bootstrap\proxy_stubs.asm" />
@@ -439,6 +457,10 @@
     <None Include="docs\UNIT-CAP-SERVICES.md" />
     <None Include="docs\_sidebar.md" />
     <None Include="docs\assets\battle\BattleCalcTable.md" />
+    <None Include="docs\assets\battle\BattleEventTable.md" />
+    <None Include="docs\assets\battle\BossFlag.md" />
+    <None Include="docs\assets\battle\EncountData.md" />
+    <None Include="docs\assets\battle\EventEncountData.md" />
     <None Include="docs\assets\battle\TalkBaseData.md" />
     <None Include="docs\assets\cameras.md" />
     <None Include="docs\assets\demon-haunt.md" />
@@ -446,10 +468,16 @@
     <None Include="docs\assets\demons\DevilUIGraphicsTable.md" />
     <None Include="docs\assets\demons\NKMBaseTable.md" />
     <None Include="docs\assets\fusion\UniteTable.md" />
+    <None Include="docs\assets\items\ItemTable.md" />
+    <None Include="docs\assets\items\ShopTable.md" />
+    <None Include="docs\assets\map\CameraSettingsTable.md" />
+    <None Include="docs\assets\map\D_BaseTable.md" />
+    <None Include="docs\assets\map\NaviDevilData.md" />
     <None Include="docs\assets\miracles\GodParameterDataTable.md" />
     <None Include="docs\assets\names-and-profiles.md" />
     <None Include="docs\assets\quests\MissionTable.md" />
     <None Include="docs\assets\skills\SkillData.md" />
+    <None Include="docs\assets\skills\SkillInfoData.md" />
     <None Include="docs\cases\README.md" />
     <None Include="docs\cases\first-request.md" />
     <None Include="docs\cases\freecam.md" />
@@ -484,6 +512,7 @@
     <None Include="docs\ids\special-fusions.md" />
     <None Include="docs\ids\talk-types.md" />
     <None Include="docs\install.md" />
+    <None Include="docs\lua\battles.md" />
     <None Include="docs\lua\first-script.md" />
     <None Include="docs\lua\game.md" />
     <None Include="docs\lua\timing.md" />

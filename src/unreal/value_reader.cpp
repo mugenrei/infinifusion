@@ -33,9 +33,6 @@ void* inner(ReflectionBindings& bindings, void* field, std::ptrdiff_t offset) {
         fail(Code::ReadFailed, "a reflected type is incomplete");
     return found;
 }
-std::size_t aligned(std::size_t size, std::size_t alignment) {
-    return (size + alignment - 1) / alignment * alignment;
-}
 
 std::string_view entry_name(std::string_view name) {
     const auto prefix = name.rfind("::");
@@ -43,7 +40,7 @@ std::string_view entry_name(std::string_view name) {
 }
 
 std::string_view shown_entry(const core::FieldType& type, std::string_view name) {
-    for (const auto& entry : type.enum_entries)
+    for (const auto& entry : type.names().entries)
         if (entry.name == name && !entry.authored.empty())
             return entry.authored;
     return entry_name(name);
@@ -250,10 +247,12 @@ void ValueReader::add_authored_names(core::FieldType& type, void* enumeration) {
     std::unordered_map<std::string, int> uses;
     for (const auto& pair : *pairs)
         ++uses[part(pair, 1)];
+    auto renamed = type.names();
     for (const auto& pair : *pairs)
-        for (auto& entry : type.enum_entries)
+        for (auto& entry : renamed.entries)
             if (entry_name(entry.name) == part(pair, 0) && uses[part(pair, 1)] == 1)
                 entry.authored = part(pair, 1);
+    type.enumeration = std::move(renamed);
 }
 
 const core::FieldType* ValueReader::scalar(void* field) {
@@ -452,18 +451,12 @@ std::string ValueReader::sparse(void* field, const void* address, bool map, std:
     if (!header || !sparse_header_valid(*header))
         fail(Code::ReadFailed,
              metadata(field).name + (map ? ": the map is not valid" : ": the set is not valid"));
-
-    const auto key_size = static_cast<std::size_t>(metadata(key).element_size);
-    auto widest = std::max<std::size_t>(alignment(key), 4);
-    std::size_t second_offset{}, size = key_size;
-    if (map) {
-        const auto second_alignment = alignment(second);
-        widest = std::max(widest, second_alignment);
-        second_offset = aligned(key_size, second_alignment);
-        size = aligned(second_offset + static_cast<std::size_t>(metadata(second).element_size), widest);
-    } else
-        size = aligned(size, 4);
-    const auto stride = aligned(size + 8, widest);
+    const auto width = [&](void* of) {
+        return static_cast<std::size_t>(metadata(of).element_size);
+    };
+    const auto [second_offset, stride] =
+        map ? map_layout(width(key), alignment(key), width(second), alignment(second))
+            : set_layout(width(key), alignment(key));
     std::string out = "[";
     std::uint32_t count{};
     const auto total = header->num_slots - header->num_free_indices;

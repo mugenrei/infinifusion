@@ -152,7 +152,7 @@ function smtvv.skill_data.GetSkillIconIdBySkillId(InSkillId) end
 ---@return integer
 function smtvv.skill_data.GetSkillIconPriority(InSkillId) end
 
----Tells the highest skill number: 950.
+---Tells the highest skill number: 950, or more when a mod added skills.
 ---@return integer
 function smtvv.skill_data.GetSkillIdMax() end
 

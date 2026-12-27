@@ -17,7 +17,8 @@ It is short, and it has all three things a script does: it waits for something, 
 local life_stone = 1
 local wanted = 10
 
-smtvv.game_data.RestoreActivityIDfromGameData.on("post", function()
+infinifusion.save.loaded.on(function(game)
+    if game.start ~= "load" then return end -- Not for a new game.
     local have = smtvv.item_data.ItemGetNum(life_stone)
     if have < wanted then
         smtvv.item_data.ItemGet(life_stone, wanted - have)
@@ -29,15 +30,14 @@ end)
 ## Wait for something
 
 ```lua
-smtvv.game_data.RestoreActivityIDfromGameData.on("post", function() end)
+infinifusion.save.loaded.on(function(game) end)
 ```
 
-The game has 183 libraries of functions, and [`smtvv.game_data`](../game/game_data.md) is one of them. The game calls
-`RestoreActivityIDfromGameData` at the end of loading a save, so it is a good sign that everything is there.
-`"post"` runs your function after the game's own, `"pre"` before it.
+`infinifusion.save.loaded` is the moment after a save was loaded or a new game began, when everything is there. `game.start` says which
+of them it was.
 
-How do you find such a function? [The game's functions](../game/README.md) has all of them, with what each does and which
-Blueprints call it. [Finding a function](../lua/game.md#finding-a-function) shows how I go about it.
+There are more such moments, a battle's for example. And you can wait for any function of the game: it has 183 libraries of them, and
+[Wait for something](../lua/game.md#wait-for-something) shows how.
 
 ## Ask, then do
 
@@ -60,6 +60,8 @@ game to ask yet, and a call there is an error. That is why every question sits i
 ## Things to try
 
 - Another item: change the number.
+- Only once in each playthrough: ask `infinifusion.save.get("gift")` first, and call `infinifusion.save.set("gift", true)`
+  when you gave it. The game's save keeps that for you.
 - Only in a Godborn game: ask `smtvv.event_flag.CheckEventFlagValue(801)` first. It is `true` in one.
 - Something that already happened before you save stays in the save, like anything you do in the game. Test it on a
   save you don't need.

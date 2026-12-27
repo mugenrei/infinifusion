@@ -17,10 +17,6 @@ struct Section {
     std::uint32_t record_count{};
 };
 
-struct RecordPatch {
-    std::size_t table{}, record{};
-    std::span<const std::uint8_t> bytes, active_mask;
-};
 struct RecordEdit {
     std::size_t offset{};
     Bytes before, after;
@@ -35,8 +31,6 @@ public:
                                                        std::size_t record_index) const;
     void update(std::size_t section_index, std::size_t record_index, std::size_t record_offset,
                 std::span<const std::uint8_t> bytes);
-
-    [[nodiscard]] std::vector<RecordEdit> prepare_updates(std::span<const RecordPatch>) const;
 
     void append(std::size_t section_index, std::span<const std::uint8_t> records);
     [[nodiscard]] Bytes serialize() const { return bytes_; }

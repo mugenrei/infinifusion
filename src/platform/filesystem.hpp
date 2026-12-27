@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <string_view>
 #ifdef __SWITCH__
 #include <cerrno>
 #include <cstdlib>
@@ -24,5 +25,8 @@ inline std::filesystem::path canonical_path(const std::filesystem::path& path) {
 inline std::string path_text(const std::filesystem::path& path) {
     const auto text = path.generic_u8string();
     return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
+inline std::filesystem::path path_from(std::string_view text) {
+    return std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size());
 }
 }

@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -147,6 +148,13 @@ inline Error refused(const IF_Api* api, uint32_t code) {
     return {code, reason.empty() ? std::string(error_name(code)) : reason};
 }
 
+inline uint64_t id(const IF_Api* api, IF_Owner owner, std::string_view label) {
+    uint64_t number{};
+    if (const auto code = api->id(owner, text(label), &number); code != IF_OK)
+        throw refused(api, code);
+    return number;
+}
+
 class Value {
 public:
     Value(bool value) : json_(value ? "true" : "false") {}
@@ -228,6 +236,7 @@ public:
                 return std::move(value);
         return {};
     }
+    Value operator[](std::nullptr_t) const = delete;
     Value operator[](std::string_view name) const {
         if (auto value = find(name))
             return *std::move(value);
@@ -357,7 +366,7 @@ private:
         return result;
     }
     friend Value object(std::initializer_list<std::pair<std::string_view, Value>>);
-    friend Value list(std::initializer_list<Value>);
+    friend Value list(std::span<const Value>);
     std::string json_;
 };
 
@@ -374,7 +383,7 @@ inline Value object(std::initializer_list<std::pair<std::string_view, Value>> fi
     result.json_ += '}';
     return result;
 }
-inline Value list(std::initializer_list<Value> items) {
+inline Value list(std::span<const Value> items) {
     Value result;
     result.json_ = "[";
     for (const auto& item : items) {
@@ -386,6 +395,9 @@ inline Value list(std::initializer_list<Value> items) {
     }
     result.json_ += ']';
     return result;
+}
+inline Value list(std::initializer_list<Value> items) {
+    return list(std::span(items.begin(), items.size()));
 }
 
 struct Definition {
@@ -543,21 +555,53 @@ public:
             write(level(summary), std::string_view(line));
         }
         outcomes_.resize(summary.operation_count);
-        std::string before;
+        struct Same {
+            std::size_t said;
+            bool differ = false;
+            uint32_t count = 1, applied = 0;
+            bool counted = false;
+        };
+        std::map<uint32_t, Same> same;
+        std::vector<uint32_t> news;
+        IF_Status operation{};
+        operation.size = sizeof(operation);
+        std::string said;
+        const auto ask = [&](uint32_t index) {
+            if (api.status(owner, request, index, &operation) != IF_OK)
+                return false;
+            said = outcome(operation, message_of(&api, operation));
+            return true;
+        };
+
         for (uint32_t i = 0; i < summary.operation_count; ++i) {
-            IF_Status operation{};
-            operation.size = sizeof(operation);
-            if (api.status(owner, request, i, &operation) != IF_OK)
+            if (!ask(i))
                 continue;
-            const auto said = outcome(operation, message_of(&api, operation));
             const auto seen = std::hash<std::string>{}(said);
 
-            const bool told = outcomes_[i] == seen || (!outcomes_[i] && said == outcome(summary, {}));
+            const bool is_news = outcomes_[i] != seen && (outcomes_[i] || said != outcome(summary, {}));
             outcomes_[i] = seen;
-            if (told)
+            const auto [at, added] = same.try_emplace(operation.definition, Same{seen});
+            if (!added) {
+                ++at->second.count;
+                at->second.differ |= at->second.said != seen;
+            }
+            at->second.applied += is_news && operation.state == IF_APPLIED;
+            if (is_news)
+                news.push_back(i);
+        }
+        std::string before;
+        for (const auto index : news) {
+            if (!ask(index))
                 continue;
+            outcomes_[index] = std::hash<std::string>{}(said);
             auto text = std::string(name(operation.definition));
-            if (operation.path[0])
+            auto& definition = same.at(operation.definition);
+            if (definition.differ && definition.applied > 1 && operation.state == IF_APPLIED) {
+                if (std::exchange(definition.counted, true))
+                    continue;
+                text += std::to_string(definition.applied) + " of " + std::to_string(definition.count) +
+                        " changes: ";
+            } else if (operation.path[0] && (definition.count == 1 || definition.differ))
                 text += std::string(operation.path) + ": ";
             text += said;
             if (text != before)
@@ -568,7 +612,10 @@ public:
 
 private:
     static uint32_t level(const IF_Status& status) {
-        return status.error && status.state != IF_WAITING_TARGET && status.state != IF_WAITING_RUNTIME ? 2u : 1u;
+
+        const bool expected = status.state == IF_WAITING_TARGET || status.state == IF_WAITING_RUNTIME ||
+                              status.state == IF_DRIFTED;
+        return status.error && !expected ? 2u : 1u;
     }
     static std::string outcome(const IF_Status& status, const std::string& message) {
         return "state=" + std::string(state_name(status.state)) +
@@ -637,7 +684,9 @@ inline bool supports(const IF_Api* api, std::string_view name) {
 
 class Definitions {
 public:
-    Definitions(const IF_Api* api, IF_Owner owner) : api_(api), owner_(owner) {}
+
+    Definitions(const IF_Api* api, IF_Owner owner, std::function<void(IF_Callback)> drop = {})
+        : api_(api), owner_(owner), drop_(std::move(drop)) {}
     Definitions(const Definitions&) = delete;
     Definitions& operator=(const Definitions&) = delete;
     ~Definitions() {
@@ -645,28 +694,45 @@ public:
             (void)api_->release(owner_, entry.request);
     }
 
-    uint64_t define(std::string_view service, std::string_view description, std::string_view where = {}) {
-        Entry entry;
-        entry.service = service;
-        submit(last_ + 1, entry, description, where);
-        entries_.emplace(last_ + 1, std::move(entry));
+    uint64_t define(std::string_view service, std::string_view description, std::string_view where = {},
+                    IF_Callback function = 0) {
+        start(last_ + 1, service, description, where, function);
         return ++last_;
     }
+    std::string service(uint64_t number) const {
+        const auto ended = ended_.find(number);
+        return ended != ended_.end() ? ended->second : at(number).service;
+    }
 
-    void replace(uint64_t number, std::string_view description, std::string_view where = {}) {
-        submit(number, at(number), description, where);
+    void replace(uint64_t number, std::string_view description, std::string_view where = {},
+                 IF_Callback function = 0) {
+        if (const auto ended = ended_.find(number); ended != ended_.end()) {
+            start(number, ended->second, description, where, function);
+            ended_.erase(number);
+        } else
+            submit(number, at(number), description, where, function);
     }
 
     void remove(uint64_t number) {
+        if (ended_.erase(number))
+            return;
         auto& entry = at(number);
         IF_Request request{};
-        if (const auto code = api_->remove_set(owner_, text(set_of(number)), &request); code != IF_OK)
+        if (const auto code = api_->remove_set(owner_, text(entry.set()), &request); code != IF_OK)
             throw refused(api_, code);
         entry.take(api_, owner_, request);
         entry.removed = true;
     }
 
+    void forget(uint64_t number) {
+        ended_.erase(number);
+        if (const auto found = entries_.find(number); found != entries_.end())
+            found->second.forgotten = true;
+    }
+
     Value state(uint64_t number) const {
+        if (ended_.contains(number))
+            return Value::parse("{\"state\":\"Removed\",\"changes\":[]}");
         const auto request = at(number).request;
         IF_Status status{};
         status.size = sizeof(status);
@@ -689,8 +755,16 @@ public:
 
     void report() {
         for (auto it = entries_.begin(); it != entries_.end();)
-            if (report(it->second)) {
-                (void)api_->release(owner_, it->second.request);
+            if (auto& [number, entry] = *it; report(entry)) {
+                if (IF_Request removal{};
+                    !entry.removed && api_->remove_set(owner_, text(entry.set()), &removal) == IF_OK) {
+                    (void)api_->release(owner_, removal);
+                    if (!entry.forgotten)
+                        ended_.emplace(number, entry.service);
+                }
+                (void)api_->release(owner_, entry.request);
+                drop(entry);
+                free_.push_back(entry.slot);
                 it = entries_.erase(it);
             } else
                 ++it;
@@ -701,13 +775,35 @@ private:
         std::string service, label;
         IF_Request request{};
         DefinitionLog log;
-        bool admitted{}, removed{};
+        uint64_t slot{};
+        std::vector<IF_Callback> functions;
+        bool asked{};
+        bool admitted{}, removed{}, forgotten{}, heard{};
+        std::string set() const { return "definition:" + std::to_string(slot); }
         void take(const IF_Api* api, IF_Owner owner, IF_Request next) {
             if (request)
                 (void)api->release(owner, request);
             request = next;
         }
     };
+    void drop(Entry& entry, std::size_t kept = 0) {
+        for (; entry.functions.size() > kept; entry.functions.erase(entry.functions.begin()))
+            if (entry.functions.front())
+                drop_(entry.functions.front());
+    }
+    void start(uint64_t number, std::string_view service, std::string_view description,
+               std::string_view where, IF_Callback function) {
+        Entry entry;
+        entry.service = service;
+        entry.label = label(service, where);
+        entry.slot = free_.empty() ? slots_ + 1 : free_.back();
+        submit(number, entry, description, where, function);
+        free_.empty() ? void(++slots_) : free_.pop_back();
+        entries_.emplace(number, std::move(entry));
+    }
+    static std::string label(std::string_view service, std::string_view where) {
+        return (where.empty() ? std::string{} : std::string(where) + ": ") + std::string(service);
+    }
 
     bool report(Entry& entry) {
         IF_Status status{};
@@ -717,16 +813,31 @@ private:
         const bool refused =
             status.observed && !status.operation_count &&
             (status.state == IF_REJECTED || status.state == IF_CANCELLED || status.state == IF_FAULTED);
+        if (status.observed && std::exchange(entry.asked, false)) {
+            if (!refused)
+                drop(entry, 1);
+            else {
+                if (entry.functions.back())
+                    drop_(entry.functions.back());
+                entry.functions.pop_back();
+            }
+        }
         if (refused && !entry.admitted && !entry.removed)
             throw Error(status.error, entry.label + ": " + message_of(api_, status));
         entry.admitted |= status.observed && !refused;
+        if (!entry.removed && status.settled && status.state == IF_REMOVED)
+            return true;
         entry.log.update(
             *api_, owner_, entry.request, entry.label,
             [&](uint32_t definition) { return entry.label + (definition ? ": " : ": removal "); },
-            [&](uint32_t level, std::string_view line) { api_->log(owner_, level, text(line)); });
+            [&](uint32_t level, std::string_view line) {
+
+                entry.heard |= told_[entry.label].insert(std::hash<std::string_view>{}(line)).second;
+                if (entry.heard)
+                    api_->log(owner_, level, text(line));
+            });
         return entry.removed && status.settled;
     }
-    static std::string set_of(uint64_t number) { return "definition:" + std::to_string(number); }
     const Entry& at(uint64_t number) const {
         const auto found = entries_.find(number);
         if (found == entries_.end() || found->second.removed)
@@ -734,14 +845,15 @@ private:
         return found->second;
     }
     Entry& at(uint64_t number) { return const_cast<Entry&>(std::as_const(*this).at(number)); }
-    void submit(uint64_t number, Entry& entry, std::string_view description, std::string_view where) {
+    void submit(uint64_t number, Entry& entry, std::string_view description, std::string_view where,
+                IF_Callback function) {
         if (description.empty())
             throw Error(IF_NOT_FINITE, "the description holds a number that is not finite");
         if (description.size() > UINT32_MAX)
             throw Error(IF_LIMIT_EXCEEDED, "the description is larger than 4 GiB");
         if (entry.request)
             (void)report(entry);
-        const auto set = set_of(number);
+        const auto set = entry.set();
         const IF_Definition definition{sizeof(definition), 0, text(entry.service), text(description)};
         const IF_DefinitionSet input{sizeof(input), 1, text(set), 0, static_cast<int64_t>(number),
                                      &definition};
@@ -757,12 +869,18 @@ private:
             throw error;
         }
         entry.take(api_, owner_, request);
-        entry.label = (where.empty() ? std::string{} : std::string(where) + ": ") + entry.service;
+        entry.functions.push_back(function);
+        entry.asked = true;
+        entry.label = label(entry.service, where);
     }
     const IF_Api* api_;
     IF_Owner owner_;
+    std::function<void(IF_Callback)> drop_;
     std::map<uint64_t, Entry> entries_;
-    uint64_t last_{};
+    std::map<uint64_t, std::string> ended_;
+    std::vector<uint64_t> free_;
+    std::map<std::string, std::set<std::size_t>> told_;
+    uint64_t last_{}, slots_{};
 };
 
 class Context {
@@ -804,7 +922,14 @@ public:
         if (dot == function.npos)
             throw Error(IF_INVALID_ARGUMENT,
                         std::string(function) + " is not a function such as smtvv.map_data.GetMapID");
-        return invoke(function, function.substr(0, dot), function.substr(dot + 1), list({Value(inputs)...}));
+        return invoke(function, "unreal.object", function.substr(0, dot), function.substr(dot + 1),
+                      list({Value(inputs)...}));
+    }
+
+    template <class... Values>
+    Value mod_call(std::string_view mod, std::string_view function, const Values&... inputs) const {
+        return invoke(std::string(mod) + "." + std::string(function), "infinifusion.mod", mod, function,
+                      list({Value(inputs)...}));
     }
 
     Value object_get(std::string_view path, std::string_view property) const {
@@ -812,7 +937,7 @@ public:
     }
     template <class... Values>
     Value object_call(std::string_view path, std::string_view function, const Values&... inputs) const {
-        return invoke(std::string(path) + ":" + std::string(function), path, function,
+        return invoke(std::string(path) + ":" + std::string(function), "unreal.object", path, function,
                       list({Value(inputs)...}));
     }
     struct Objects {
@@ -843,7 +968,26 @@ public:
     }
 
     Value unit_get(std::string_view player) const { return read("smtvv.unit", player); }
-    Value unit_get(int nkm_index) const { return unit_get(std::to_string(nkm_index)); }
+    Value unit_get(int nkm_index) const { return read("smtvv.unit", std::to_string(nkm_index)); }
+    template <class Unit>
+        requires std::is_same_v<Unit, Value>
+    Value unit_get(const Unit& unit) const {
+        return read("smtvv.unit", unit.json());
+    }
+
+    Value save_get(std::string_view name) const { return read("infinifusion.save", name); }
+    void save_set(std::string_view name, const Value& value) const {
+        const auto described = object({{"name", name}, {"value", value}}).json();
+        const IF_Definition action{sizeof(action), 0, text("infinifusion.save.set"), text(described)};
+        if (const auto code = api_->context_act(handle_, &action); code != IF_OK)
+            throw named("infinifusion.save.set", refused(api_, code));
+    }
+
+    void battle_act(const Value& description) const {
+        const IF_Definition action{sizeof(action), 0, text("smtvv.battle.act"), text(description.json())};
+        if (const auto code = api_->context_act(handle_, &action); code != IF_OK)
+            throw named("smtvv.battle.act", refused(api_, code));
+    }
 
 private:
     static Error named(std::string_view what, const Error& error) {
@@ -865,11 +1009,11 @@ private:
                          return api_->context_read(handle_, &target, text(property), request);
                      });
     }
-    Value invoke(std::string_view what, std::string_view object, std::string_view function,
-                 const Value& inputs) const {
+    Value invoke(std::string_view what, std::string_view service, std::string_view object,
+                 std::string_view function, const Value& inputs) const {
         IF_InvokeSpec spec{};
         spec.size = sizeof(spec);
-        spec.target = {text("unreal.object"), text(object), {}, {}};
+        spec.target = {text(service), text(object), {}, {}};
         spec.function = text(function);
         spec.arguments = text(inputs.json());
         return asked(what, [&](IF_Request* request) { return api_->context_invoke(handle_, &spec, request); })
@@ -881,14 +1025,32 @@ private:
     IF_Context handle_;
 };
 
+inline Value setting(const IF_Api* api, IF_Owner owner, std::string_view name) {
+    std::string json;
+    for (;;) {
+        const IF_CopyBuffer buffer{json.data(), json.size()};
+        uint64_t size{};
+        const auto code = api->setting(owner, text(name), &buffer, &size);
+        if (code != IF_OK && code != IF_LIMIT_EXCEEDED)
+            throw refused(api, code);
+        json.resize(static_cast<std::size_t>(size));
+        if (code == IF_OK)
+            return Value::parse(json);
+    }
+}
+
 class Mod {
 public:
+    using Run = std::function<void(Context&)>;
 
     class Defined {
     public:
-        void replace(const Value& description) const {
+        void replace(const Value& description, Run set = {}) const {
             std::scoped_lock lock(mod_->mutex_);
-            mod_->definitions_.replace(number_, description.json());
+            mod_->with_function(mod_->definitions_.service(number_), description, std::move(set),
+                                [&](const std::string& json, IF_Callback function) {
+                                    mod_->definitions_.replace(number_, json, {}, function);
+                                });
         }
 
         Value state() const {
@@ -921,29 +1083,51 @@ public:
         Mod* mod_;
         IF_Callback handle_;
     };
-    using Run = std::function<void(Context&)>;
 
-    Mod(const IF_Api* api, IF_Owner owner) : api_(api), owner_(owner), definitions_(api, owner) {}
+    Mod(const IF_Api* api, IF_Owner owner)
+        : api_(api), owner_(owner),
+          definitions_(api, owner, [this](IF_Callback function) { Callback(this, function).remove(); }) {}
     Mod(const Mod&) = delete;
     Mod& operator=(const Mod&) = delete;
 
-    Defined define(std::string_view service, const Value& description) {
+    Defined define(std::string_view service, const Value& description, Run set = {}) {
         std::scoped_lock lock(mutex_);
         try {
-            return {this, definitions_.define(service, description.json())};
+            uint64_t number{};
+            with_function(service, description, std::move(set),
+                          [&](const std::string& json, IF_Callback function) {
+                              number = definitions_.define(service, json, {}, function);
+                          });
+            return {this, number};
         } catch (const Error& error) {
             throw Error(error.code(), std::string(service) + ": " + error.what());
         }
     }
 
-    Callback on(std::string_view point, Run run) { return watch(point, {}, point, std::move(run)); }
+    Callback on(std::string_view point, Run run) {
+        return watch(point, {}, std::string(point) + ".on", std::move(run));
+    }
 
     Callback on(std::string_view function, std::string_view when, Run run) {
-        if (when != "pre" && when != "post")
-            throw Error(IF_INVALID_ARGUMENT, std::string(function) + ": on takes \"pre\" or \"post\"");
-        return watch("unreal.function." + std::string(when), function, function, std::move(run));
+        return watch("unreal.function." + moment(function, when), function, std::string(function) + ".on",
+                     std::move(run));
     }
+
+    Callback offer(std::string_view name, Run run) {
+        return watch("infinifusion.offer", name, "offer", std::move(run));
+    }
+
+    Callback on(std::string_view mod, std::string_view function, std::string_view when, Run run) {
+        const auto name = std::string(mod) + "." + std::string(function);
+        return watch("infinifusion.mod." + moment(name, when), name, name + ".on", std::move(run));
+    }
+
+    Callback after(double seconds, Run run) { return timer("infinifusion.after", seconds, std::move(run)); }
+    Callback every(double seconds, Run run) { return timer("infinifusion.every", seconds, std::move(run)); }
     bool supports(std::string_view name) const { return sdk::supports(api_, name); }
+    uint64_t id(std::string_view label) const { return sdk::id(api_, owner_, label); }
+
+    Value setting(std::string_view name) const { return sdk::setting(api_, owner_, name); }
     void log(std::string_view line) const { api_->log(owner_, 1, text(line)); }
 
     void poll() {
@@ -952,21 +1136,54 @@ public:
     }
 
 private:
+    static std::string moment(std::string_view function, std::string_view when) {
+        if (when != "pre" && when != "post")
+            throw Error(IF_INVALID_ARGUMENT, std::string(function) + ": on takes \"pre\" or \"post\"");
+        return std::string(when);
+    }
     struct Watch {
         Run run;
+        bool once{}, offered{};
         std::string said;
         std::chrono::steady_clock::time_point next{};
     };
+
+    template <class Take>
+    void with_function(std::string_view service, const Value& description, Run run, Take&& take) {
+        auto json = description.json();
+        if (!run)
+            return take(json, 0);
+        if (json.size() < 2 || json.back() != '}' || description.find("set"))
+            throw Error(IF_INVALID_ARGUMENT, "the description is an object, and its set is the function");
+        const auto callback = watch(std::string(service) + ".set", {}, "set.on", std::move(run));
+        try {
+            json.insert(json.size() - 1,
+                        (json.size() > 2 ? ",\"set\":{\"$function\":" : "\"set\":{\"$function\":") +
+                            std::to_string(callback.handle_) + "}");
+            take(json, callback.handle_);
+        } catch (...) {
+            callback.remove();
+            throw;
+        }
+    }
     Callback watch(std::string_view point, std::string_view target, std::string_view what, Run run) {
         std::scoped_lock lock(callbacks_mutex_);
         const IF_CallbackSpec spec{sizeof(spec), 0, text(point), text(target), called, this};
         IF_Callback handle{};
         if (const auto code = api_->callback_register(owner_, &spec, &handle); code != IF_OK) {
             const auto error = refused(api_, code);
-            throw Error(code, std::string(what) + ".on: " + error.what());
+            throw Error(code, std::string(what) + ": " + error.what());
         }
-        callbacks_.emplace(handle, std::make_shared<Watch>(Watch{std::move(run)}));
+        callbacks_.emplace(handle,
+                           std::make_shared<Watch>(Watch{std::move(run), point == "infinifusion.after",
+                                                         point == "infinifusion.offer"}));
         return {this, handle};
+    }
+    Callback timer(std::string_view point, double seconds, Run run) {
+        char digits[40];
+        const auto end = std::to_chars(digits, digits + sizeof(digits), seconds).ptr;
+        return watch(point, {digits, static_cast<size_t>(end - digits)}, point.substr(point.rfind('.') + 1),
+                     std::move(run));
     }
     static uint32_t IF_CALL called(IF_Context handle, IF_Callback callback, void* user_data) {
         auto& mod = *static_cast<Mod*>(user_data);
@@ -977,8 +1194,10 @@ private:
             if (found == mod.callbacks_.end())
                 return IF_OK;
             watch = found->second;
+            if (watch->once)
+                mod.callbacks_.erase(found);
         }
-        std::string line = "callback error: ";
+        std::string line = watch->offered ? "" : "callback error: ";
         uint32_t code = IF_INTERNAL;
         try {
             Context context(mod.api_, mod.owner_, handle);
@@ -991,6 +1210,10 @@ private:
             line += error.what();
         } catch (...) {
             line += "an exception that is no std::exception";
+        }
+        if (watch->offered) {
+            const auto reason = string(line);
+            return mod.api_->context_set(handle, text("error"), &reason) == IF_OK ? uint32_t{IF_OK} : code;
         }
 
         if (const auto now = std::chrono::steady_clock::now(); watch->said != line && now >= watch->next) {

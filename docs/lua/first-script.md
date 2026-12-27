@@ -47,8 +47,8 @@ Start the game, walk to another area, and look into `infinifusion.log`:
 `main.lua` runs **once**, from top to bottom, when the game starts and again when you save the file. After that, two things stay: what it changed, and the
 functions it gave to an `on`.
 
-`infinifusion.tick.on(...)` is such an `on`. It says: run this function in every frame. There are others, for a call of a game
-function or for the moment the game works out somebody's HP.
+`infinifusion.tick.on(...)` is such an `on`. It says: run this function in every frame. There are others, for a hit in a battle,
+a loaded save or a call of a game function.
 
 `smtvv.map_data.GetMapID()` asks the game a question. The game has 183 libraries of functions like that, and each is
 under `smtvv`. [The game's functions](../game/README.md) tells what every one of them does.
@@ -72,12 +72,14 @@ Everything you can write in JSON, you can write in Lua too. It has the same name
 `hello-camera/main.lua`:
 
 ```lua
-unreal.data_table {
-    asset = "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl",
-    row = "NewRow_",
-    set = { Camera_FOV = 95 }
+-- See wider while you walk. The game's own is 60 to 70.
+smtvv.tbcr {
+    asset = "camera_settings", table = "map_presets", entry = "all",
+    set = { ["standard.fov"] = 85 }
 }
 ```
+
+The game reads this one when it starts, so restart to see it.
 
 That is handy when you need the same change twenty times:
 
@@ -121,7 +123,7 @@ minute in Visual Studio Code.
 
 ## Next
 
-- [Ask, change, call, watch](game.md): everything a script can do with the game.
+- [Ask, change, call, watch](game.md): everything a script can do with the game, battles too.
 - [Fast and correct](timing.md): when things run, and the mistakes everybody makes.
 - [The game's functions](../game/README.md): all of them, by subject and by name.
 - [A gift when a save loads](../cases/save-loaded.md), [a new Miracle](../cases/new-miracle.md) and

@@ -52,6 +52,7 @@ struct Hook {
     std::vector<std::string> targets;
 
     std::vector<std::pair<std::string, void*>> inherited;
+    std::vector<const FunctionHooks::Watch*> watches;
     Native original{};
     std::vector<Parameter> parameters;
     std::vector<void*> fields;
@@ -98,8 +99,12 @@ struct FunctionHooks::Impl : private ObjectReflection {
     std::map<std::string, ObjectDiscovery::Resolved, std::less<>> inheritors_;
     std::map<std::string, std::string, std::less<>> rejected_;
     std::map<std::string, std::vector<std::string>, std::less<>> waiting_;
-    std::vector<std::string> arrived_;
+    std::vector<std::unique_ptr<const Watch>> watches_;
+    std::set<std::string, std::less<>> watched_;
     std::string last_asked_;
+
+    std::unordered_map<void*, std::string> arriving_;
+    std::atomic<bool> any_arriving_{};
     std::uint64_t generation_{~0ull};
     std::chrono::steady_clock::time_point next_retry_{}, next_check_{};
 
@@ -117,6 +122,8 @@ struct FunctionHooks::Impl : private ObjectReflection {
     bool enable();
     void tick(std::chrono::steady_clock::time_point now);
     void attach(const std::string& target);
+    bool ask(std::string_view klass);
+    void first_run(void* object) noexcept;
     void look_again(std::chrono::steady_clock::time_point now);
     core::Result<Hook*> install(const std::string& path);
     core::Result<ObjectDiscovery::Resolved> inherited(const std::string& path);
@@ -156,6 +163,7 @@ public:
         foreign_[index] = foreign;
     }
     void finish() { after_ = true; }
+    void* self() const { return context_; }
 
     bool runs_on(void* klass) const {
         const auto& layout = owner_.bindings_.reflection_layout();
@@ -323,10 +331,12 @@ Hook* FunctionHooks::Impl::script_hook(const void* stack) noexcept {
     return function && at<Native>(function, function_native_) == &script_marker ? find(function) : nullptr;
 }
 
-bool script_function_hooked(const void* stack) noexcept {
+bool script_function_hooked(void* context, const void* stack) noexcept {
     auto* self = active.load(std::memory_order_acquire);
     if (!self)
         return false;
+    if (self->any_arriving_.load(std::memory_order_relaxed))
+        self->first_run(context);
     auto* function = at<void*>(const_cast<void*>(stack), self->layout_->frame_node);
     return function && at<Native>(function, self->function_native_) == &script_marker;
 }
@@ -342,7 +352,7 @@ void FunctionHooks::Impl::run_script(void* context, void* stack, void* result, N
 }
 
 void run_script_function(void* context, void* stack, void* result, ScriptBody body) {
-    if (script_function_hooked(stack))
+    if (script_function_hooked(context, stack))
         active.load(std::memory_order_acquire)->run_script(context, stack, result, body);
     else
         body(context, stack, result);
@@ -358,13 +368,23 @@ void script_function_skipped(const void* stack, const char* why) noexcept {
 void FunctionHooks::Impl::dispatch(std::string_view point, const Hook& hook, CallFrame& frame) {
 
     const platform::ReadScope pass(platform::ReadScope::Kind::Pass);
+    if (point == pre_point)
+        for (const auto* watch : hook.watches)
+            if (watch->pre)
+                watch->pre(frame.self());
     if (hook.inherited.empty())
-        return host_.dispatch_named(point, hook.targets, &frame);
-    auto targets = hook.targets;
-    for (const auto& [target, klass] : hook.inherited)
-        if (frame.runs_on(klass))
-            targets.push_back(target);
-    host_.dispatch_named(point, targets, &frame);
+        host_.dispatch_named(point, hook.targets, &frame);
+    else {
+        auto targets = hook.targets;
+        for (const auto& [target, klass] : hook.inherited)
+            if (frame.runs_on(klass))
+                targets.push_back(target);
+        host_.dispatch_named(point, targets, &frame);
+    }
+    if (point == post_point)
+        for (const auto* watch : hook.watches)
+            if (watch->post)
+                watch->post(frame.self());
 }
 
 bool FunctionHooks::Impl::enable() {
@@ -414,12 +434,17 @@ void FunctionHooks::Impl::tick(std::chrono::steady_clock::time_point now) {
     for (auto point : {pre_point, post_point})
         for (auto& target : host_.callback_targets(point))
             targets.insert(std::move(target));
+    for (const auto& watch : watches_)
+        if (watched_.contains(watch->path) || watch->wanted()) {
+            watched_.insert(watch->path);
+            targets.insert(watch->path);
+        }
     for (auto& hook : hooks_) {
         hook->targets.clear();
         hook->inherited.clear();
+        hook->watches.clear();
     }
     waiting_.clear();
-    arrived_.clear();
     last_asked_.clear();
     for (const auto& target : targets)
         attach(target);
@@ -435,33 +460,62 @@ void FunctionHooks::Impl::attach(const std::string& target) {
             hook.value()->inherited.emplace_back(target, heir->second.object);
         else
             hook.value()->targets.push_back(target);
+        for (const auto& watch : watches_)
+            if (watch->path == target && watched_.contains(target))
+                hook.value()->watches.push_back(watch.get());
         hook.value()->wanted.store(true, std::memory_order_release);
     } else if (rejected_.contains(path)) {
+        if (watched_.contains(target))
+            log("ERROR", "API cannot watch " + target + " for what it tells mods: " + hook.error().message);
         host_.tell_watchers(target, 2, "cannot watch " + target + ": " + hook.error().message);
     } else {
-        waiting_[path.substr(0, path.rfind(':'))].push_back(target);
-        discovery_.watch_target(path);
+        const auto klass = path.substr(0, path.rfind(':'));
+        waiting_[klass].push_back(target);
+        discovery_.watch_target(klass);
         host_.tell_watchers(target, 1, "will watch " + target + " once it loads: " + hook.error().message);
     }
 }
 
+bool FunctionHooks::Impl::ask(std::string_view klass) {
+    const auto waits = waiting_.find(klass);
+    if (waits == waiting_.end())
+        return true;
+    if (!discovery_.find(waits->first))
+        return false;
+    const auto targets = std::move(waits->second);
+    waiting_.erase(waits);
+    for (const auto& target : targets)
+        attach(target);
+    return true;
+}
+
+void FunctionHooks::Impl::first_run(void* object) noexcept {
+    if (!bindings_.on_game_thread())
+        return;
+    try {
+        const platform::ReadScope pass(platform::ReadScope::Kind::Pass);
+        const auto& layout = bindings_.reflection_layout();
+        for (auto* klass = at<void*>(object, layout.object_class); klass;
+             klass = at<void*>(klass, layout.fields.super))
+            if (const auto found = arriving_.find(klass); found != arriving_.end() && ask(found->second))
+                arriving_.erase(klass);
+        any_arriving_.store(!arriving_.empty(), std::memory_order_relaxed);
+    } catch (const std::exception& error) {
+        log("ERROR", std::string("API hooks of a class that loaded: ") + error.what());
+    }
+}
+
 void FunctionHooks::Impl::look_again(std::chrono::steady_clock::time_point now) {
-    const auto ask = [&](auto waits) {
-        if (waits == waiting_.end() || !discovery_.find(waits->first))
-            return;
-        const auto targets = std::move(waits->second);
-        waiting_.erase(waits);
-        for (const auto& target : targets)
-            attach(target);
-    };
-    for (const auto& klass : std::exchange(arrived_, {}))
-        ask(waiting_.find(klass));
+    if (!arriving_.empty()) {
+        std::erase_if(arriving_, [&](const auto& each) { return ask(each.second); });
+        any_arriving_.store(!arriving_.empty(), std::memory_order_relaxed);
+    }
     if (now < next_retry_)
         return;
     auto next = waiting_.upper_bound(last_asked_);
     for (int asked = 0; asked < 8 && next != waiting_.end(); ++asked) {
         last_asked_ = next->first;
-        ask(next);
+        ask(last_asked_);
         next = waiting_.upper_bound(last_asked_);
     }
     if (next == waiting_.end()) {
@@ -917,10 +971,17 @@ bool FunctionHooks::enable() {
 void FunctionHooks::tick(std::chrono::steady_clock::time_point now) {
     impl_->tick(now);
 }
-void FunctionHooks::object_loaded(std::string path) {
-    path.resize(std::min(path.size(), path.rfind(':')));
-    if (impl_->waiting_.contains(path))
-        impl_->arrived_.push_back(std::move(path));
+void FunctionHooks::watch(Watch watch) {
+    impl_->watches_.push_back(std::make_unique<const Watch>(std::move(watch)));
+}
+void FunctionHooks::refresh() {
+    impl_->generation_ = ~0ull;
+}
+void FunctionHooks::object_loaded(void* object, std::string_view path) {
+    if (!impl_->waiting_.contains(path))
+        return;
+    impl_->arriving_.insert_or_assign(object, std::string(path));
+    impl_->any_arriving_.store(true, std::memory_order_relaxed);
 }
 
 }

@@ -5,7 +5,7 @@
 #include "unreal/engine_allocator.hpp"
 #include "unreal/engine_bindings.hpp"
 #include "unreal/object_discovery.hpp"
-#include "unreal/object_serial.hpp"
+#include "unreal/object_operations.hpp"
 #include "unreal/publication_context.hpp"
 #include "unreal/property_path.hpp"
 #include "unreal/tbcr_materializer.hpp"
@@ -45,7 +45,7 @@ std::int32_t payload_offset(ReflectionBindings& bindings, void* klass) {
 struct MmiSourcePublisher::Impl {
     ReflectionBindings& bindings;
     EngineAllocator& allocator;
-    ObjectSerialOperation& serials;
+    ObjectOperations& serials;
     PublicationContext& publication;
     TbcrSourceMaterializer materializer;
     std::set<void*> active;
@@ -53,8 +53,9 @@ struct MmiSourcePublisher::Impl {
     std::unordered_set<void*> serial_quarantined;
     std::uint64_t applications{};
     Published published;
+    Counted counted;
 
-    Impl(ReflectionBindings& b, EngineAllocator& a, ObjectSerialOperation& s, PublicationContext& p)
+    Impl(ReflectionBindings& b, EngineAllocator& a, ObjectOperations& s, PublicationContext& p)
         : bindings(b), allocator(a), serials(s), publication(p) {}
 
     void admit_serial(void* object) {
@@ -85,6 +86,20 @@ struct MmiSourcePublisher::Impl {
         }
     }
 
+    std::vector<std::uint32_t> record_counts(void* object, void* klass) {
+        const auto header = platform::safe_read_at<TbcrBufferHeader>(object, payload_offset(bindings, klass));
+        if (!header || !header->data || header->num < 12 || header->max < header->num)
+            throw std::runtime_error("the asset holds no TBCR data");
+        tbcr::Bytes bytes(static_cast<std::size_t>(header->num));
+        if (!platform::safe_copy(header->data, bytes.data(), bytes.size()))
+            throw std::runtime_error("the asset's TBCR data cannot be read");
+        const auto document = tbcr::Document::parse(bytes);
+        std::vector<std::uint32_t> counts;
+        for (const auto& section : document.sections())
+            counts.push_back(section.record_count);
+        return counts;
+    }
+
     TbcrPublication apply(void* object, bool fresh_source) {
         if (!publication.ready() || !bindings.mmi_postload_certified(object))
             return TbcrPublication::Unchanged;
@@ -102,9 +117,14 @@ struct MmiSourcePublisher::Impl {
         const auto path = object_path(bindings, object);
         if (path.empty())
             return TbcrPublication::Unchanged;
-        const auto definitions = publication.tbcr_definitions(path);
-        if (definitions.empty() && !materializer.has_projection(path))
+        constexpr std::string_view service = "smtvv.tbcr";
+        publication.begin(service, path);
+        auto definitions = publication.tbcr_definitions(path);
+        if (definitions.empty() && !materializer.has_projection(path)) {
+            if (fresh_source && counted && counted(path))
+                published(path, record_counts(object, record->klass));
             return TbcrPublication::Unchanged;
+        }
 
         IF_TbcrState outcome{};
         outcome.size = sizeof(outcome);
@@ -184,9 +204,18 @@ struct MmiSourcePublisher::Impl {
                                                      identity->name.comparison_index,
                                                      identity->name.number};
             const auto started = std::chrono::steady_clock::now();
-            const auto result =
-                materializer.apply(path, source_identity, reinterpret_cast<std::uintptr_t>(header->data),
-                                   fresh_source, *header, definitions, access, materialization);
+            const auto result = materializer.apply(
+                path, source_identity, reinterpret_cast<std::uintptr_t>(header->data), fresh_source, *header,
+                definitions, access, materialization,
+                [&](const auto& definition, std::uint32_t entry, std::span<std::uint8_t> bytes) {
+                    return publication.change_record(definition, entry, bytes);
+                },
+                [&](std::span<const core::Refusal> refused)
+                    -> std::optional<std::span<const core::TbcrPatchProvider::Definition>> {
+                    if (!publication.refuse(service, path, refused))
+                        return std::nullopt;
+                    return definitions = publication.tbcr_definitions(path);
+                });
             copy_materialization();
 
             if (result == TbcrPublication::RecoveryUncertain) {
@@ -239,13 +268,14 @@ struct MmiSourcePublisher::Impl {
 };
 
 MmiSourcePublisher::MmiSourcePublisher(ReflectionBindings& bindings, EngineAllocator& allocator,
-                                       ObjectSerialOperation& serials, PublicationContext& publication)
+                                       ObjectOperations& serials, PublicationContext& publication)
     : impl_(std::make_unique<Impl>(bindings, allocator, serials, publication)) {}
 
 MmiSourcePublisher::~MmiSourcePublisher() = default;
 
-void MmiSourcePublisher::on_published(Published listener) {
+void MmiSourcePublisher::on_published(Published listener, Counted counted) {
     impl_->published = std::move(listener);
+    impl_->counted = std::move(counted);
 }
 
 TbcrPublication MmiSourcePublisher::observe(void* object, bool fresh_source) noexcept {

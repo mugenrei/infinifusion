@@ -48,7 +48,7 @@ inline constexpr Result GameFilesystemAlreadyExists = 0xF004;
 
 bool bind_game_filesystem(u64 main_base);
 
-bool certified_sdk_entry(u64 sdk_base, u64 rva, const u8* bytes, unsigned size, u64* address);
+bool certified_entry(u64 base, u64 rva, const u8* bytes, unsigned size, u64* address);
 
 bool bind_sdk_threads(u64 sdk_base);
 

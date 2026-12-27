@@ -24,16 +24,21 @@ struct EnumNameValuePair {
 static_assert(sizeof(EnumNameValuePair) == 16 && offsetof(EnumNameValuePair, value) == 8);
 
 namespace object_flag {
-constexpr std::uint32_t class_default = 0x10, need_initialization = 0x200, need_load = 0x400,
-                        need_postload = 0x1000, need_postload_subobjects = 0x2000,
+constexpr std::uint32_t class_default = 0x10, archetype = 0x20, need_initialization = 0x200,
+                        need_load = 0x400, need_postload = 0x1000, need_postload_subobjects = 0x2000,
                         newer_version_exists = 0x4000, begin_destroyed = 0x8000, finish_destroyed = 0x10000,
                         being_regenerated = 0x20000, default_subobject = 0x40000, was_loaded = 0x80000,
                         will_be_loaded = 0x8000000;
+
+constexpr std::uint32_t loading = need_load | need_postload | need_postload_subobjects | will_be_loaded;
+
+constexpr std::uint32_t made_from = class_default | archetype;
 }
 namespace slot_flag {
-constexpr std::uint32_t async = 1u << 26,
-    async_loading = 1u << 27, unreachable = 1u << 28, pending_kill = 1u << 29,
-                        pending_construction = 1u << 31;
+constexpr std::uint32_t async =
+                            1u << 26,
+    async_loading = 1u << 27,
+    unreachable = 1u << 28, pending_kill = 1u << 29, pending_construction = 1u << 31;
 }
 
 struct StringHeader {

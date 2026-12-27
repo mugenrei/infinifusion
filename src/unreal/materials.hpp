@@ -42,8 +42,8 @@ public:
     std::string_view id() const noexcept override { return "unreal.material"; }
 
     core::Result<core::Region> bind(const core::ResourceLocator&, const core::PropertyPath&) override;
-    std::optional<core::Result<core::ReadResult>> read_value(const core::ResourceLocator&,
-                                                             const core::PropertyPath&) override;
+    std::optional<core::Result<core::ReadResult>>
+    read_value(const core::ResourceLocator&, const core::PropertyPath&, std::string_view mod) override;
     core::Error validate(const core::Region&) override;
     core::Result<core::EncodedValue> prepare(const core::Region&, const core::Value&) override;
     core::Result<core::Value> decode(const core::Region&, std::span<const std::uint8_t>) override;

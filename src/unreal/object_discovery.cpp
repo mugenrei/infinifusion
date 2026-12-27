@@ -1,6 +1,7 @@
 #include "unreal/object_discovery.hpp"
 #include "unreal/property_text.hpp"
 #include <algorithm>
+#include <bit>
 #include <span>
 #include <unordered_set>
 #include <utility>
@@ -13,8 +14,18 @@ constexpr std::uint32_t invalid_object_flags =
     object_flag::need_initialization | object_flag::need_load | object_flag::need_postload |
     object_flag::need_postload_subobjects | object_flag::newer_version_exists | object_flag::begin_destroyed |
     object_flag::finish_destroyed | object_flag::being_regenerated;
-constexpr std::uint32_t invalid_slot_flags =
-    slot_flag::unreachable | slot_flag::pending_kill | slot_flag::pending_construction | slot_flag::async;
+constexpr std::uint32_t invalid_slot_flags = slot_flag::unreachable | slot_flag::pending_kill |
+                                             slot_flag::pending_construction | slot_flag::async_loading;
+
+constexpr std::uint32_t arriving_object_flags =
+    object_flag::need_postload | object_flag::need_postload_subobjects;
+
+core::Error not_usable(std::uint32_t slot_flags, std::uint32_t object_flags = 0) {
+    return (slot_flags & (slot_flag::unreachable | slot_flag::pending_kill)) ||
+                   (object_flags & (object_flag::begin_destroyed | object_flag::finish_destroyed))
+               ? core::make_error(core::ErrorCode::TargetExpired, "the object was destroyed")
+               : core::make_error(core::ErrorCode::NotReady, "referenced object is still loading");
+}
 
 }
 
@@ -122,6 +133,14 @@ std::optional<ObjectSlot> SlotRun::at(std::int32_t index) {
     return slots_[static_cast<std::size_t>(index - first_)];
 }
 
+bool ObjectDiscovery::usable(std::uint32_t slot_flags, std::uint32_t object_flags) const noexcept {
+    if (arriving_) {
+        slot_flags &= ~slot_flag::async_loading;
+        object_flags &= ~arriving_object_flags;
+    }
+    return !(slot_flags & invalid_slot_flags) && !(object_flags & invalid_object_flags);
+}
+
 bool ObjectDiscovery::valid_registry(const ObjectRegistryView& registry) const noexcept {
     const auto& header = registry.header;
     return header.objects && header.num_elements >= 0 && header.max_elements >= 0 &&
@@ -138,14 +157,27 @@ std::optional<ObjectSlot> ObjectDiscovery::current_slot(std::int32_t index) {
 }
 
 bool ObjectDiscovery::has_target_leaf(const std::optional<ObjectRecord>& record) {
-    return record && leaf_names_.contains(bindings_.name(record->name));
+    if (!record)
+        return false;
+
+    while (namer_ && !unnamed_.empty()) {
+        const auto name = namer_(unnamed_.back());
+        if (!name)
+            break;
+        leaves_.insert(name.value());
+        unnamed_.pop_back();
+    }
+    return namer_ && unnamed_.empty() ? leaves_.contains(std::bit_cast<std::int64_t>(record->name))
+                                      : leaf_names_.contains(bindings_.name(record->name));
 }
 
 bool ObjectDiscovery::watch_target(std::string_view target) {
     if (target.empty())
         return false;
     if (targets_.emplace(target).second) {
-        leaf_names_.emplace(target_leaf_name(target));
+        const auto [leaf, added] = leaf_names_.emplace(target_leaf_name(target));
+        if (added)
+            unnamed_.push_back(*leaf);
         unasked_.emplace(target);
     }
     return true;
@@ -341,8 +373,8 @@ core::Result<ObjectDiscovery::Resolved> ObjectDiscovery::recertify(const Resolve
     if (!slot || slot->object != seen.object)
         return core::make_error(core::ErrorCode::TargetExpired,
                                 "referenced object registry slot unavailable");
-    if (slot->flags & invalid_slot_flags)
-        return core::make_error(core::ErrorCode::NotReady, "referenced object loading or pending GC");
+    if (!usable(slot->flags))
+        return not_usable(slot->flags);
     return prove(seen.object, bindings_.object(seen.object), slot, seen.index, registry, false);
 }
 
@@ -354,8 +386,8 @@ ObjectDiscovery::prove(void* object, const std::optional<ObjectRecord>& record,
     if (!object || !record || record->index != index || index < 0 || index >= registry.header.num_elements ||
         !slot || slot->object != object)
         return make_error(ErrorCode::TargetExpired, "referenced object registry slot unavailable");
-    if ((slot->flags & invalid_slot_flags) || (record->flags & invalid_object_flags))
-        return make_error(ErrorCode::NotReady, "referenced object loading or pending GC");
+    if (!usable(slot->flags, record->flags))
+        return not_usable(slot->flags, record->flags);
     if (slot->serial < 0 || (require_serial && slot->serial == 0) || !record->klass)
         return make_error(ErrorCode::NotReady, "referenced object serial/class unavailable");
     return Resolved{object,        record->index, slot->serial, record->klass,

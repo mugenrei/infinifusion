@@ -23,7 +23,7 @@ frame. That happens faster than you think: when you open the Items menu, the gam
 If your functions take more than 8 ms in a frame, the log says which:
 
 ```text
-API PERF-WARN callback=2 owner=yourname.skill-cap point=smtvv.unit_cap frame_us=11250 runs=96
+[API] yourname.skill-cap: slow: callback at smtvv.unit_cap held the game for 11 ms in one frame
 ```
 
 ## Ask once, keep the answer
@@ -49,15 +49,36 @@ Compare with `== nil` and not with `not godborn`. A `false` is an answer too.
 For something that changes slowly, ask less than once a frame:
 
 ```lua
-local frames = 0
-infinifusion.tick.on(function()
-    frames = frames + 1
-    if frames % 60 ~= 0 then return end -- About once a second.
+infinifusion.every(1, function() -- Once a second.
     infinifusion.log("Level", smtvv.party_data.GetPlayerLevel("E_PLAYER_NAHOBINO"))
 end)
 ```
 
-Better still, don't ask every frame at all. Wait for the function that changes it.
+Better still, don't ask again and again at all. Wait for the function that changes it.
+
+## Later
+
+| Write | It runs |
+| --- | --- |
+| `infinifusion.after(2, fn)` | Once, two seconds later |
+| `infinifusion.every(0.5, fn)` | Every half second, until you `:remove()` it |
+| `infinifusion.wait(2)` | Inside a function: the rest of it goes on two seconds later |
+
+`wait` does not stop the game. It is good for things that come one after the other:
+
+```lua
+smtvv.battle.start.on(function()
+    infinifusion.wait(2)
+    for left = 3, 1, -1 do
+        infinifusion.log("in " .. left)
+        infinifusion.wait(1)
+    end
+    infinifusion.log("now")
+end)
+```
+
+After a `wait` the moment has passed. What the function was given, such as `hit` or `call`, is gone, so read what you need before it.
+Work that is too long for one frame can use `infinifusion.wait(0)` between the pieces: each goes on in the next frame.
 
 ## Mistakes everybody makes
 
@@ -89,8 +110,11 @@ then has the line and the reason.
 
 ## What Lua has here
 
-Lua 5.4, with `string`, `table`, `math`, `utf8` and `pcall`. There is no `io`, `os`, `require`, `load`, `print` and no
-coroutines. A mod can't read files. Its script is one file, `main.lua`.
+Lua 5.4, with `string`, `table`, `math`, `utf8` and `pcall`. There is no `io`, `os`, `load`, `print` and no coroutines; `infinifusion.wait`
+does what you would want them for. A mod can't read files.
+
+A long script can have several files. `require "battle.hits"` gives what `battle/hits.lua` in your mod's folder returns:
+[a script in several files](../REFERENCE.md#a-script-in-several-files).
 
 That is not a safety wall. A mod is a program you choose to run, so take mods from people you trust.
 
@@ -104,5 +128,4 @@ if infinifusion.supports("smtvv.stat_item_limit") then
 end
 ```
 
-On the Switch test mods and the [example quest](../cases/first-request.md) worked; a battle was not checked yet. Test your mod there, if
-you say it works there.
+On the Switch everything takes longer, see the table above. Test your mod there, if you say it works there.

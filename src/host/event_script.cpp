@@ -3,7 +3,7 @@
 #include "core/path_identity.hpp"
 #include "core/table_patch.hpp"
 #include "formats/message_number.hpp"
-#include "host/description.hpp"
+#include "formats/description.hpp"
 #include "host/values.hpp"
 
 #include <cmath>
@@ -11,7 +11,7 @@
 
 namespace infinifusion::host::event_script {
 namespace {
-using namespace definitions;
+using namespace description;
 using J = json::Value;
 
 constexpr std::string_view row_struct = "/Game/Blueprints/Event/Script/EventScriptStruct";

@@ -46,10 +46,10 @@ template <class Function> Function thunk(u64 address) {
 
 }
 
-bool certified_sdk_entry(u64 sdk_base, u64 rva, const u8* bytes, unsigned size, u64* address) {
-    if (!sdk_base || sdk_base > ~u64{0} - rva)
+bool certified_entry(u64 base, u64 rva, const u8* bytes, unsigned size, u64* address) {
+    if (!base || base > ~u64{0} - rva)
         return false;
-    const u64 candidate = sdk_base + rva;
+    const u64 candidate = base + rva;
     if (!read_only_executable(candidate, bytes, size))
         return false;
     *address = candidate;
@@ -66,37 +66,34 @@ Result mount_game_sd_card(u64 sdk_base, const char* mount_name) {
         return GameFilesystemNotBound;
     using Mount = Result (*)(const char*);
     Thunks writable{};
-    if (!certified_sdk_entry(sdk_base, build::SdkFilesystem::sdk_create_file_rva,
-                             build::SdkFilesystem::sdk_create_file_bytes,
-                             sizeof(build::SdkFilesystem::sdk_create_file_bytes), &writable.create_file) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::sdk_set_file_size_rva,
-                             build::SdkFilesystem::sdk_set_file_size_bytes,
-                             sizeof(build::SdkFilesystem::sdk_set_file_size_bytes),
-                             &writable.set_file_size) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::sdk_flush_file_rva,
-                             build::SdkFilesystem::sdk_flush_file_bytes,
-                             sizeof(build::SdkFilesystem::sdk_flush_file_bytes), &writable.flush_file) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::sdk_write_file_rva,
-                             build::SdkFilesystem::sdk_write_file_bytes,
-                             sizeof(build::SdkFilesystem::sdk_write_file_bytes), &writable.write_file) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::sdk_create_directory_rva,
-                             build::SdkFilesystem::sdk_create_directory_bytes,
-                             sizeof(build::SdkFilesystem::sdk_create_directory_bytes),
-                             &writable.create_directory) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::delete_file_rva,
-                             build::SdkFilesystem::delete_file_bytes,
-                             sizeof(build::SdkFilesystem::delete_file_bytes), &writable.delete_file) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::delete_directory_rva,
-                             build::SdkFilesystem::delete_directory_bytes,
-                             sizeof(build::SdkFilesystem::delete_directory_bytes),
-                             &writable.delete_directory) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::rename_file_rva,
-                             build::SdkFilesystem::rename_file_bytes,
-                             sizeof(build::SdkFilesystem::rename_file_bytes), &writable.rename_file) ||
-        !certified_sdk_entry(sdk_base, build::SdkFilesystem::rename_directory_rva,
-                             build::SdkFilesystem::rename_directory_bytes,
-                             sizeof(build::SdkFilesystem::rename_directory_bytes),
-                             &writable.rename_directory))
+    if (!certified_entry(sdk_base, build::SdkFilesystem::sdk_create_file_rva,
+                         build::SdkFilesystem::sdk_create_file_bytes,
+                         sizeof(build::SdkFilesystem::sdk_create_file_bytes), &writable.create_file) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::sdk_set_file_size_rva,
+                         build::SdkFilesystem::sdk_set_file_size_bytes,
+                         sizeof(build::SdkFilesystem::sdk_set_file_size_bytes), &writable.set_file_size) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::sdk_flush_file_rva,
+                         build::SdkFilesystem::sdk_flush_file_bytes,
+                         sizeof(build::SdkFilesystem::sdk_flush_file_bytes), &writable.flush_file) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::sdk_write_file_rva,
+                         build::SdkFilesystem::sdk_write_file_bytes,
+                         sizeof(build::SdkFilesystem::sdk_write_file_bytes), &writable.write_file) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::sdk_create_directory_rva,
+                         build::SdkFilesystem::sdk_create_directory_bytes,
+                         sizeof(build::SdkFilesystem::sdk_create_directory_bytes),
+                         &writable.create_directory) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::delete_file_rva,
+                         build::SdkFilesystem::delete_file_bytes,
+                         sizeof(build::SdkFilesystem::delete_file_bytes), &writable.delete_file) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::delete_directory_rva,
+                         build::SdkFilesystem::delete_directory_bytes,
+                         sizeof(build::SdkFilesystem::delete_directory_bytes), &writable.delete_directory) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::rename_file_rva,
+                         build::SdkFilesystem::rename_file_bytes,
+                         sizeof(build::SdkFilesystem::rename_file_bytes), &writable.rename_file) ||
+        !certified_entry(sdk_base, build::SdkFilesystem::rename_directory_rva,
+                         build::SdkFilesystem::rename_directory_bytes,
+                         sizeof(build::SdkFilesystem::rename_directory_bytes), &writable.rename_directory))
         return GameFilesystemNotBound;
     const Result result = thunk<Mount>(sdk_base + build::SdkFilesystem::mount_sd_rva)(mount_name);
     if (!result) {

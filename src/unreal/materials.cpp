@@ -243,10 +243,10 @@ std::string MaterialProvider::held(const Parameter& parameter, void* material) {
     return parameter.colour ? written(value) : json::real(value[0]);
 }
 void MaterialProvider::set(const Shown& shown, Material& material, const Colour& value) {
-    if (shown.parameter.colour) {
-        const auto halves = std::bit_cast<std::array<std::int64_t, 2>>(value);
-        ask(material.object, "SetVectorParameterValue", {shown.parameter.name, halves[0], halves[1]});
-    } else
+    if (shown.parameter.colour)
+        ask(material.object, "SetVectorParameterValue",
+            {shown.parameter.name, bits(value[0]), bits(value[1]), bits(value[2]), bits(value[3])});
+    else
         ask(material.object, "SetScalarParameterValue", {shown.parameter.name, bits(value[0])});
 }
 
@@ -285,7 +285,8 @@ core::Result<core::Region> MaterialProvider::bind(const core::ResourceLocator& l
 }
 
 std::optional<core::Result<core::ReadResult>>
-MaterialProvider::read_value(const core::ResourceLocator& locator, const core::PropertyPath& path) {
+MaterialProvider::read_value(const core::ResourceLocator& locator, const core::PropertyPath& path,
+                             std::string_view) {
     return caught([&]() -> core::Result<core::ReadResult> {
         if (locator.target.empty() || !locator.class_guard.empty() || path.string() != "Value")
             return make_error(ErrorCode::InvalidArgument, "a material is read by its actor");

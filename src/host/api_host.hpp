@@ -3,9 +3,11 @@
 #include "core/engine.hpp"
 #include "core/tbcr_patch.hpp"
 #include "core/table_patch.hpp"
+#include "formats/description.hpp"
 #include "formats/id_spaces.hpp"
 #include "infinifusion/api.h"
 #include "host/callbacks.hpp"
+#include "host/settings.hpp"
 #include "host/game_services.hpp"
 #include "host/capture_service.hpp"
 #include <functional>
@@ -46,11 +48,21 @@ public:
 
     bool executor_definitions();
 
+    void executor_readmit(std::string_view service, std::string_view asset);
+
+    bool executor_refuse(std::string_view service, std::string_view asset,
+                         std::span<const core::Refusal> refused);
+
     bool executor_object_definitions(std::string_view target, bool refresh = true);
+
+    bool executor_applying();
+
+    void executor_end(std::string_view provider, const std::function<bool(const core::Assignment&)>& over);
+    void executor_settle(std::string_view provider, bool all);
 
     std::vector<std::string> object_targets();
 
-    std::optional<std::vector<std::string>> changed_object_targets(uint64_t& generation);
+    std::optional<std::vector<std::string>> changed_targets(std::string_view provider, uint64_t& generation);
 
     std::optional<std::vector<std::string>> changed_definition_packages(uint64_t& generation);
 
@@ -66,6 +78,19 @@ public:
 
     void add_callback_point(std::string point, bool targeted);
 
+    bool listened(std::string_view point);
+
+    struct Mod {
+        IF_Owner owner{};
+        std::string name;
+    };
+    using Action = std::function<void(const Mod&, const json::Value& description)>;
+    void add_action(std::string service, Action run);
+
+    bool stopped(IF_Owner);
+
+    bool runs(std::string_view id);
+
     void dispatch(std::string_view point, std::string_view target, CallbackFrame* frame);
 
     void dispatch_named(std::string_view point, std::span<const std::string> targets, CallbackFrame* frame);
@@ -77,13 +102,26 @@ public:
     IF_Api api() const;
 
     std::vector<core::TbcrPatchProvider::Definition> tbcr_definitions(std::string_view asset = {});
+
+    std::string change_record(const core::TbcrPatchProvider::Definition&, uint32_t record,
+                              std::span<uint8_t> bytes);
     std::vector<core::TablePatchProvider::Definition> table_definitions(std::string_view asset = {});
     std::vector<core::TablePatchProvider::Definition> message_definitions(std::string_view asset = {});
 
     void set_id_ledger(formats::ids::Ledger ledger);
     std::optional<formats::ids::Ledger> changed_id_ledger();
 
+    void set_settings(std::string_view text);
+
+    Settings::File settings_file();
+
     std::vector<uint64_t> absent_ids(std::string_view space);
+
+    void add_saves(std::size_t room);
+
+    std::string save_text();
+
+    void game_began(std::string_view start, const std::optional<std::string>& text);
 
     void set_asset_held(std::function<bool(const std::string& asset)> held);
     void table_observed(std::string_view asset, const IF_TableState& state);

@@ -20,6 +20,8 @@ public:
 
     void observe(void* object) noexcept;
 
+    void observe_waiting() noexcept;
+
 private:
     std::unique_ptr<Impl> impl_;
 };

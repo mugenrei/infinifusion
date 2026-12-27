@@ -1,14 +1,23 @@
 #include "host/mod_client.hpp"
 #include "infinifusion/sdk.hpp"
 #include <limits>
+#include <utility>
 
 namespace infinifusion::host {
 namespace {
 
-std::string named(const IF_Status& status, const std::vector<json_mods::Definition>& definitions) {
-    return status.definition && status.definition <= definitions.size()
-               ? definitions[status.definition - 1].source + ": "
-               : std::string{};
+std::string named(const IF_Status& status, const std::vector<std::string>& sources) {
+    return status.definition && status.definition <= sources.size() ? sources[status.definition - 1] + ": "
+                                                                    : std::string{};
+}
+bool load(adapters::LuaMod& script, const json_mods::Mod& files) {
+    for (const auto& [file, text, name] : files.scripts) {
+        const auto chunk = "@" + files.folder + "/" + file;
+        if (!(&text == &files.scripts.front().text ? script.load(text, chunk)
+                                                   : script.add(name, text, chunk)))
+            return false;
+    }
+    return true;
 }
 }
 
@@ -25,8 +34,7 @@ void ModClient::log(uint32_t level, std::string_view message) const {
 
 std::string ModClient::script_error(const json_mods::Mod& files) {
     adapters::LuaMod trial;
-    return files.script && !trial.load(*files.script, "@" + files.folder + "/main.lua") ? trial.error()
-                                                                                        : std::string{};
+    return load(trial, files) ? std::string{} : trial.error();
 }
 
 bool ModClient::start(json_mods::Mod files) {
@@ -36,13 +44,17 @@ bool ModClient::start(json_mods::Mod files) {
     }
     attempted_ = true;
     files_ = std::move(files);
+    const auto count = files_.definitions.size();
     const bool started = begin();
     if (!started)
         log(2, "left out: " + error());
     else
         log(1, "started" + (files_.version.empty() ? std::string{} : " (version " + files_.version + ")") +
-                   ": " + std::to_string(files_.definitions.size()) + " JSON definitions" +
-                   (files_.script ? ", main.lua" : ""));
+                   ": " + std::to_string(count) + " JSON definitions" +
+                   (files_.scripts.empty() ? "" : ", main.lua") +
+                   (files_.scripts.size() > 1 ? " and " + std::to_string(files_.scripts.size() - 1) +
+                                                    " more Lua file" + (files_.scripts.size() > 2 ? "s" : "")
+                                              : ""));
     return started;
 }
 
@@ -56,23 +68,28 @@ bool ModClient::begin() {
             error_ = "mod.json: enabled is false";
             return false;
         }
-        if (files_.script && !lua_.load(*files_.script, "@" + files_.folder + "/main.lua"))
+        if (!load(lua_, files_))
             return false;
         const IF_OwnerInfo owner{sizeof(IF_OwnerInfo), files_.priority, sdk::text(files_.id),
-                                 sdk::text(files_.name), sdk::text(files_.folder)};
+                                 sdk::text(files_.name), sdk::text(files_.order)};
         return session_.start(
                    owner,
                    [this](const IF_Api& api, IF_Owner token) -> uint32_t {
                        if (!files_.definitions.empty())
-                           if (auto refused = define(files_.definitions); !refused.empty()) {
+                           if (auto refused = define(std::exchange(files_.definitions, {}));
+                               !refused.empty()) {
                                error_ = std::move(refused);
                                return IF_INVALID_ARGUMENT;
                            }
-                       return !files_.script || lua_.initialize(api, token)
+                       std::vector<std::string> mods{files_.id};
+                       for (const auto& need : files_.needs)
+                           mods.push_back(need.id);
+                       return files_.scripts.empty() || lua_.initialize(api, token, std::move(mods))
                                   ? IF_OK
                                   : static_cast<uint32_t>(IF_INTERNAL);
                    },
-                   [this](const IF_Api&, IF_Owner) { return !files_.script || lua_.poll(); }) == IF_OK;
+                   [this](const IF_Api&, IF_Owner) { return files_.scripts.empty() || lua_.poll(); }) ==
+               IF_OK;
     } catch (const std::exception& e) {
         error_ = e.what();
         return false;
@@ -86,16 +103,17 @@ bool ModClient::redefine(json_mods::Mod files) {
         log(2, "kept its previous version: " + files.error);
         return false;
     }
-    auto refused = define(files.definitions);
+    auto refused = define(std::exchange(files.definitions, {}));
     if (!refused.empty()) {
         log(2, "kept its previous version: " + refused);
         return false;
     }
+    files.order = std::move(files_.order);
     files_ = std::move(files);
     return true;
 }
 
-std::string ModClient::define(const std::vector<json_mods::Definition>& definitions) {
+std::string ModClient::define(std::vector<json_mods::Definition> definitions) {
     if (definitions.size() > std::numeric_limits<uint32_t>::max())
         return "more definitions than one set can hold";
     std::vector<IF_Definition> list;
@@ -109,15 +127,19 @@ std::string ModClient::define(const std::vector<json_mods::Definition>& definiti
     const auto result = api_.define(session_.owner(), &input, &request);
     if (result != IF_OK)
         return "the definitions could not be submitted: " + std::string(sdk::error_name(result));
+    std::vector<std::string> sources;
+    sources.reserve(definitions.size());
+    for (auto& definition : definitions)
+        sources.push_back(std::move(definition.source));
 
     IF_Status status{sizeof(status)};
     if (api_.status(session_.owner(), request, IF_STATUS_SUMMARY, &status) == IF_OK && status.settled &&
         status.state == IF_REJECTED && !status.operation_count) {
         api_.release(session_.owner(), request);
-        return named(status, definitions) + status.message;
+        return named(status, sources) + status.message;
     }
     release(pending_);
-    pending_ = {request, definitions, {}};
+    pending_ = {request, std::move(sources), {}};
     return {};
 }
 
@@ -141,7 +163,7 @@ void ModClient::observe() {
         pending_ = {};
         return;
     }
-    const auto reason = named(status, pending_.definitions) + status.message;
+    const auto reason = named(status, pending_.sources) + status.message;
     release(pending_);
     if (active_.request)
         log(2, "kept its previous version: " + reason);
@@ -158,9 +180,8 @@ void ModClient::report(Defined& defined) {
         api_, session_.owner(), defined.request, "JSON",
         [&](uint32_t definition) {
 
-            return definition && definition <= defined.definitions.size()
-                       ? defined.definitions[definition - 1].source + ": "
-                       : std::string("removal ");
+            return definition && definition <= defined.sources.size() ? defined.sources[definition - 1] + ": "
+                                                                      : std::string("removal ");
         },
         [&](uint32_t level, std::string_view line) { log(level, line); });
 }

@@ -14,7 +14,7 @@
 ---@field SettingEncountDataRandomStream GameFunction
 smtvv.encount_data = {}
 
----Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](https://mugenrei.com/infinifusion/#/game/rules/map-demons?id=a-battle-in-the-table)
+---Gives a battle: its up to 8 enemies, its music and which battle can follow. [Every field](https://mugenrei.com/infinifusion/#/assets/battle/EncountData?id=table-battles)
 ---@param ID integer the battle's number
 ---@return table
 function smtvv.encount_data.GetEncountData(ID) end
@@ -23,7 +23,7 @@ function smtvv.encount_data.GetEncountData(ID) end
 ---@return integer
 function smtvv.encount_data.GetEncountDataNum() end
 
----Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](https://mugenrei.com/infinifusion/#/game/rules/map-demons?id=a-pack-in-the-table)
+---Gives a pack: battles with how often each is drawn, and when the pack counts. [Every field](https://mugenrei.com/infinifusion/#/assets/battle/EncountData?id=table-packs)
 ---@param ID integer the pack's number
 ---@return table
 function smtvv.encount_data.GetEncountPackData(ID) end

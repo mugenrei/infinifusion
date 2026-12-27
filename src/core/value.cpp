@@ -192,17 +192,17 @@ Result<EncodedValue> encode_value(const Value& input, const FieldType& type) {
             if (input.kind() == ValueKind::EnumSymbol || input.kind() == ValueKind::String) {
                 const auto symbol = input.kind() == ValueKind::String ? EnumSymbolValue{{}, input.as_string()}
                                                                       : input.as_enum();
-                if (!symbol.enum_type.empty() && symbol.enum_type != type.enum_type)
+                if (!symbol.enum_type.empty() && symbol.enum_type != type.names().type)
                     return make_error(ErrorCode::TypeMismatch, "Enum type identity mismatch");
                 const EnumEntry* match = nullptr;
                 std::size_t count = 0;
-                for (const auto& entry : type.enum_entries)
+                for (const auto& entry : type.names().entries)
                     if (entry.name == symbol.symbol) {
                         match = &entry;
                         ++count;
                     }
                 if (!count) {
-                    for (const auto& entry : type.enum_entries) {
+                    for (const auto& entry : type.names().entries) {
                         const auto colon = entry.name.rfind("::");
                         if (colon != std::string::npos && entry.name.substr(colon + 2) == symbol.symbol) {
                             match = &entry;
@@ -211,7 +211,7 @@ Result<EncodedValue> encode_value(const Value& input, const FieldType& type) {
                     }
                 }
                 if (!count) {
-                    for (const auto& entry : type.enum_entries)
+                    for (const auto& entry : type.names().entries)
                         if (entry.authored == symbol.symbol && !symbol.symbol.empty()) {
                             match = &entry;
                             ++count;
@@ -219,13 +219,13 @@ Result<EncodedValue> encode_value(const Value& input, const FieldType& type) {
                 }
                 if (!count)
                     return make_error(ErrorCode::UnknownEnumSymbol,
-                                      no_enum_value(symbol.symbol, type.enum_type, type.enum_entries));
+                                      no_enum_value(symbol.symbol, type.names().type, type.names().entries));
                 if (count != 1)
                     return make_error(ErrorCode::AmbiguousPath, "Ambiguous enum symbol");
                 number = Value::signed_integer(match->value);
             } else if (!type.enum_numeric_allowed) {
                 return make_error(ErrorCode::TypeMismatch,
-                                  "this takes the name of a value of " + type.enum_type);
+                                  "this takes the name of a value of " + type.names().type);
             }
         }
         auto encoded = integer_bits(
@@ -266,13 +266,13 @@ Result<Value> decode_value(std::span<const std::uint8_t> bytes, const FieldType&
     if (type.kind == ScalarKind::Enum) {
         const EnumEntry* match = nullptr;
         std::size_t count = 0;
-        for (const auto& entry : type.enum_entries)
+        for (const auto& entry : type.names().entries)
             if (static_cast<std::uint64_t>(entry.value) == bits) {
                 match = &entry;
                 ++count;
             }
         if (count == 1)
-            return Value::enum_symbol(type.enum_type, match->name);
+            return Value::enum_symbol(type.names().type, match->name);
     }
     return sign ? Value::signed_integer(signed_value) : Value::unsigned_integer(bits);
 }

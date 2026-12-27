@@ -29,6 +29,24 @@ __attribute__((visibility("hidden"))) u64 infinifusion_switch_process_internal_r
 __attribute__((visibility("hidden"))) void infinifusion_switch_process_internal_trampoline(void* context,
                                                                                           void* stack,
                                                                                           void* result);
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_hit_check_resume;
+__attribute__((visibility("hidden"))) std::uint8_t infinifusion_switch_hit_check_trampoline(void* hit,
+                                                                                            bool forecast);
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_hit_hp_resume;
+__attribute__((visibility("hidden"))) std::int32_t
+infinifusion_switch_hit_hp_trampoline(void* hit, bool damage, float critical, float scale, std::uint8_t kind,
+                                      bool reflected);
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_hit_mp_resume;
+__attribute__((visibility("hidden"))) std::int32_t
+infinifusion_switch_hit_mp_trampoline(void* hit, bool damage, float critical, float scale, std::uint8_t kind);
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_unite_resume;
+__attribute__((visibility("hidden"))) std::int32_t infinifusion_switch_unite_trampoline(std::int32_t demon,
+                                                                                        std::int32_t other);
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_save_body_resume;
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_save_body_trampoline(void* body, void* archive);
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_save_state_resume;
+__attribute__((visibility("hidden"))) u64 infinifusion_switch_save_state_trampoline(void* state, void* body,
+                                                                                    std::uint8_t saving);
 }
 
 namespace infinifusion::runtime::switch_runtime {
@@ -68,12 +86,44 @@ void unit_cap(std::int32_t* stats, void* skills, bool big_cap) {
         game::UnitCapProvider::apply(stats, *caps);
 }
 
+std::uint8_t hit_check(void* hit, bool forecast) {
+    const auto answer = hit_lands(hit, forecast, &infinifusion_switch_hit_check_trampoline);
+    return answer ? *answer : infinifusion_switch_hit_check_trampoline(hit, forecast);
+}
+std::int32_t hit_hp(void* hit, bool damage, float critical, float scale, std::uint8_t kind, bool reflected) {
+    const auto answer =
+        hp_of_hit(hit, damage, critical, scale, kind, reflected, &infinifusion_switch_hit_hp_trampoline,
+                  &infinifusion_switch_hit_mp_trampoline);
+    return answer ? *answer
+                  : infinifusion_switch_hit_hp_trampoline(hit, damage, critical, scale, kind, reflected);
+}
+std::int32_t hit_mp(void* hit, bool damage, float critical, float scale, std::uint8_t kind) {
+    const auto answer = mp_of_hit(hit, damage, critical, scale, kind, &infinifusion_switch_hit_mp_trampoline);
+    return answer ? *answer : infinifusion_switch_hit_mp_trampoline(hit, damage, critical, scale, kind);
+}
+
+std::int32_t unite(std::int32_t demon, std::int32_t other) {
+    const auto answer = two_make(demon, other, &infinifusion_switch_unite_trampoline);
+    return answer ? *answer : infinifusion_switch_unite_trampoline(demon, other);
+}
+
+u64 save_body(void* body, void* archive) {
+    const auto result = infinifusion_switch_save_body_trampoline(body, archive);
+    after_save_body(body, archive);
+    return result;
+}
+u64 save_state(void* state, void* body, std::uint8_t saving) {
+    const auto result = infinifusion_switch_save_state_trampoline(state, body, saving);
+    after_save_state(body, saving != 0);
+    return result;
+}
+
 void script_body(void* context, void* stack, void* result) {
     unreal::run_script_function(context, stack, result, &infinifusion_switch_script_body_trampoline);
 }
 
 void process_internal(void* context, void* stack, void* result) {
-    if (!unreal::script_function_hooked(stack)) {
+    if (!unreal::script_function_hooked(context, stack)) {
         infinifusion_switch_process_internal_trampoline(context, stack, result);
         return;
     }
@@ -115,6 +165,32 @@ platform::switch_runtime::CodePatch install_unit_cap_hook(u64 main_base) {
     g_main_base = main_base;
     return install(main_base, build::UnitCap::entry_rva, build::UnitCap::entry_prefix,
                    reinterpret_cast<u64>(&unit_cap), infinifusion_switch_unit_cap_resume);
+}
+
+platform::switch_runtime::CodePatch install_save_body_hook(u64 main_base) {
+    return install(main_base, build::Saves::body_rva, build::Saves::body_prefix,
+                   reinterpret_cast<u64>(&save_body), infinifusion_switch_save_body_resume);
+}
+platform::switch_runtime::CodePatch install_save_state_hook(u64 main_base) {
+    return install(main_base, build::Saves::state_rva, build::Saves::state_prefix,
+                   reinterpret_cast<u64>(&save_state), infinifusion_switch_save_state_resume);
+}
+platform::switch_runtime::CodePatch install_hit_check_hook(u64 main_base) {
+    return install(main_base, build::Hits::check_rva, build::Hits::check_prefix,
+                   reinterpret_cast<u64>(&hit_check), infinifusion_switch_hit_check_resume);
+}
+platform::switch_runtime::CodePatch install_hit_hp_hook(u64 main_base) {
+    return install(main_base, build::Hits::hp_rva, build::Hits::hp_prefix, reinterpret_cast<u64>(&hit_hp),
+                   infinifusion_switch_hit_hp_resume);
+}
+platform::switch_runtime::CodePatch install_hit_mp_hook(u64 main_base) {
+    return install(main_base, build::Hits::mp_rva, build::Hits::mp_prefix, reinterpret_cast<u64>(&hit_mp),
+                   infinifusion_switch_hit_mp_resume);
+}
+
+platform::switch_runtime::CodePatch install_unite_hook(u64 main_base) {
+    return install(main_base, build::DemonPairs::unite_rva, build::DemonPairs::unite_prefix,
+                   reinterpret_cast<u64>(&unite), infinifusion_switch_unite_resume);
 }
 
 platform::switch_runtime::CodePatch install_script_body_hook(u64 main_base) {

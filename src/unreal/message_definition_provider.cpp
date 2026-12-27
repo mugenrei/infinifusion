@@ -12,6 +12,7 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -107,13 +108,22 @@ struct MessageDefinitions::Impl {
         const auto asset = object_path(bindings, object);
         if (asset.empty())
             return;
-        const auto definitions = publication.message_definitions(asset);
-        if (definitions.empty())
+        publication.begin(service, asset);
+        auto asked = publication.message_definitions(asset);
+        if (asked.empty())
             return;
-
+        ++applications;
         const auto started = std::chrono::steady_clock::now();
+        for (std::vector<core::Refusal> refused; !publish(object, asset, started, asked, refused);)
+            asked = publication.message_definitions(asset);
+    }
+
+    bool publish(void* object, const std::string& asset, std::chrono::steady_clock::time_point started,
+                 const std::vector<core::TablePatchProvider::Definition>& asked,
+                 std::vector<core::Refusal>& refused) {
+        const auto before = refused.size();
         IF_TableState outcome{};
-        outcome.application = ++applications;
+        outcome.application = applications;
         bool changed{};
         std::optional<ObjectIdentity> identity;
         const auto unknown_before = values.unknown_events();
@@ -125,7 +135,7 @@ struct MessageDefinitions::Impl {
                 outcome.error = IF_WRITE_FAILED;
                 publication.table_observed(service, asset, outcome,
                                            "an earlier change of it failed halfway; it is not touched again");
-                return;
+                return true;
             }
             auto* const structure = source.structure;
             const auto entry_path = object_path(bindings, structure);
@@ -162,51 +172,71 @@ struct MessageDefinitions::Impl {
                 std::int32_t place{-1};
                 Scratch value;
                 std::optional<std::int32_t> number;
+                std::optional<std::int32_t> at;
             };
             std::vector<Prepared> prepared;
             std::unordered_set<Name, NameHash> taken;
-
-            std::vector<core::Refusal> refused;
             std::string added;
 
-            for (const auto& definition : definitions) {
-                const auto refuse_label = [&](const std::string& reason) {
-                    refused.push_back(
-                        {definition.row, {}, "label " + definition.row + " refused: " + reason});
-                };
+            const auto empty_label = [&](std::int32_t index) {
+                return values.make_name("Infinifusion_NotUsed_" + std::to_string(index));
+            };
+
+            std::optional<Prepared> ready;
+            std::uint32_t imported{};
+            const auto make = [&](const core::TablePatchProvider::Definition& definition) -> std::string {
+                ready.reset();
+                imported = 0;
                 if (const auto guard =
                         std::find_if(definition.guards.begin(), definition.guards.end(),
                                      [&](const auto& given) { return !PathEqual{}(given, entry_path); });
-                    guard != definition.guards.end()) {
-                    refuse_label("row_struct is " + *guard + ", but the asset's is " + entry_path);
-                    continue;
-                }
+                    guard != definition.guards.end())
+                    return "row_struct is " + *guard + ", but the asset's is " + entry_path;
                 const auto label = values.make_name(definition.row);
-                if (!taken.insert(label).second) {
-                    refuse_label("another definition names the same label, spelled differently");
-                    continue;
-                }
-                Prepared entry{definition.row, place(label), {}, {}};
+                Prepared entry{definition.row, place(label), {}, {}, {}};
                 const auto* const existing = remember(entry.place);
+                if (!existing)
+                    if (auto why = definition.unmade(std::span(refused).first(before)); !why.empty())
+                        return why;
                 const auto* from = existing;
+                if (!definition.place.empty()) {
+                    const auto wanted = static_cast<std::int32_t>(std::stol(definition.place));
+                    if (entry.place < 0 && wanted < source.array.num) {
+                        const auto held = platform::safe_read_at<Name>(source.entry(wanted), source.label);
+                        if (held != empty_label(wanted))
+                            return "the asset already has a line at its place, " + definition.place + ": " +
+                                   (held ? bindings.name(*held) : std::string{});
+                        entry.place = wanted;
+                    } else if (entry.place < 0)
+                        entry.at = wanted;
+                    else if (entry.place != wanted)
+                        return "the asset already has it at another place, " + std::to_string(entry.place) +
+                               " and not " + definition.place;
+                }
+                if (definition.operation.starts_with("line:")) {
+                    const auto line = static_cast<std::int32_t>(std::stol(definition.operation.substr(5)));
+                    from = line < source.array.num ? remember(line) : nullptr;
+                    if (!from)
+                        return "it starts from line " + std::to_string(line) +
+                               ", which the asset does not have";
+                }
                 if (definition.operation.starts_with("clone:")) {
                     const auto name = definition.operation.substr(6);
                     from = remember(place(values.make_name(name)));
-                    if (!from) {
-                        refuse_label("from names " + name + ", which the asset does not have");
-                        continue;
-                    }
+                    if (!from)
+                        return "from names " + name + ", which the asset does not have";
                 }
 
                 const auto unknown_before_label = values.unknown_events();
+                const auto holds = [&](const core::TablePatchProvider::Definition& part) {
+                    return part.expected_fields.empty() ||
+                           (existing &&
+                            values.matches_expected(structure, existing, part.expected_fields, object));
+                };
                 try {
-                    if (!definition.expected_fields.empty() &&
-                        (!existing ||
-                         !values.matches_expected(structure, existing, definition.expected_fields, object))) {
-                        refuse_label(existing ? "the loaded entry does not hold the expected values"
-                                              : "the label is missing, so its expected values fail");
-                        continue;
-                    }
+                    if (!holds(definition) || !std::ranges::all_of(definition.parts, holds))
+                        return existing ? "the loaded entry does not hold the expected values"
+                                        : "the label is missing, so its expected values fail";
                     if (definition.operation != "remove") {
                         entry.value = values.scratch(structure, from);
                         auto* const own = static_cast<std::uint8_t*>(entry.value.data()) + source.label;
@@ -217,26 +247,45 @@ struct MessageDefinitions::Impl {
                                           entry.value.data(), object);
                         if (platform::safe_read<Name>(own) != label)
                             throw std::runtime_error("MessageLabel names another label");
-                        if (entry.place < 0 && source.number >= 0 &&
+                        if (!existing && source.number >= 0 &&
                             std::none_of(
                                 definition.fields.begin(), definition.fields.end(),
                                 [](const auto& field) {
                                     return core::TablePatchProvider::field_key(field.first) ==
                                            core::TablePatchProvider::field_key("MessageID");
                                 })) {
-                            entry.number = formats::message_number(definition.row);
-                            if (!write(static_cast<std::uint8_t*>(entry.value.data()) + source.number,
-                                       *entry.number))
+
+                            const auto number = definition.place.empty() ? formats::message_number(definition.row)
+                                                                         : std::stoi(definition.place);
+                            if (!write(static_cast<std::uint8_t*>(entry.value.data()) + source.number, number))
                                 throw std::runtime_error("its MessageID cannot be written");
+                            if (definition.place.empty())
+                                entry.number = number;
                         }
-                        outcome.imported_fields += fields;
+                        imported = fields;
                     }
-                    prepared.push_back(std::move(entry));
+                    ready = std::move(entry);
+                    return {};
                 } catch (const std::exception& error) {
                     if (values.unknown_events() != unknown_before_label)
                         throw;
-                    refuse_label(error.what());
+                    return error.what();
                 }
+            };
+
+            for (const auto& definition : asked) {
+                const auto label = values.make_name(definition.row);
+                std::string why = "another definition names the same label, spelled differently";
+                if (!taken.insert(label).second) {
+                    refused.push_back({definition.row, {}, "label " + definition.row + " refused: " + why});
+                    continue;
+                }
+                if (why = make(definition); !why.empty()) {
+                    definition.refuse("label", why, make, refused);
+                    continue;
+                }
+                prepared.push_back(std::move(*ready));
+                outcome.imported_fields += imported;
             }
 
             if (std::any_of(prepared.begin(), prepared.end(),
@@ -262,6 +311,9 @@ struct MessageDefinitions::Impl {
                     return true;
                 });
             }
+
+            if (publication.refuse(service, asset, std::span(refused).subspan(before)))
+                return false;
 
             const auto unchanged = [&] {
                 if (read_source(object) != source || !allocator.unchanged(memory))
@@ -292,6 +344,7 @@ struct MessageDefinitions::Impl {
                 }
             } else {
 
+                Scratch empty;
                 std::vector<const void*> entries(static_cast<std::size_t>(source.array.num));
                 for (std::int32_t i = 0; i < source.array.num; ++i)
                     entries[static_cast<std::size_t>(i)] = source.entry(i);
@@ -299,13 +352,51 @@ struct MessageDefinitions::Impl {
                     if (entry.place >= 0) {
                         entries[static_cast<std::size_t>(entry.place)] = entry.value.data();
                         ++(entry.value.data() ? outcome.updated_rows : outcome.removed_rows);
-                    } else if (entry.value.data()) {
+                    } else if (entry.value.data() && !entry.at) {
                         entries.push_back(entry.value.data());
                         ++outcome.added_rows;
                         added += (added.empty() ? "" : ", ") + entry.label;
                     }
                 }
                 std::erase(entries, nullptr);
+                std::vector<const Prepared*> placed_entries;
+                for (const auto& entry : prepared)
+                    if (entry.at)
+                        placed_entries.push_back(&entry);
+                std::sort(placed_entries.begin(), placed_entries.end(),
+                          [](const auto* a, const auto* b) { return *a->at < *b->at; });
+                for (const auto* entry : placed_entries) {
+                    const auto at = static_cast<std::size_t>(*entry->at);
+                    if (entries.size() > at) {
+                        refused.push_back({entry->label,
+                                           {},
+                                           "label " + entry->label + " refused: another new line has its place, " +
+                                               std::to_string(at)});
+                        continue;
+                    }
+                    if (entries.size() < at && !empty.data()) {
+
+                        empty = values.scratch(structure);
+                        core::TablePatchProvider::Definition blank;
+                        blank.asset = asset;
+                        blank.fields.emplace("MessageTextPages", "(INVTEXT(\"\"))");
+                        import_fields(bindings, values, publication, blank, structure, source.stride, empty.data(),
+                                      object);
+                    }
+                    entries.resize(at, empty.data());
+                    entries.push_back(entry->value.data());
+                    ++outcome.added_rows;
+                    added += (added.empty() ? "" : ", ") + entry->label;
+                }
+                const auto entry_of = [&](std::int32_t index) {
+                    const auto* const entry = entries[static_cast<std::size_t>(index)];
+                    if (entry == empty.data() &&
+                        (!write(static_cast<std::uint8_t*>(empty.data()) + source.label, empty_label(index)) ||
+                         (source.number >= 0 &&
+                          !write(static_cast<std::uint8_t*>(empty.data()) + source.number, index))))
+                        throw std::runtime_error("an empty line cannot be written");
+                    return entry;
+                };
                 if (entries.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
                     throw std::runtime_error("the asset would have more entries than the engine can count");
                 const auto count = static_cast<std::int32_t>(entries.size());
@@ -315,10 +406,10 @@ struct MessageDefinitions::Impl {
                            static_cast<std::size_t>(index) * source.stride;
                 };
                 for (std::int32_t i = 0; i < count; ++i)
-                    values.copy(structure, placed(i), entries[static_cast<std::size_t>(i)]);
+                    values.copy(structure, placed(i), entry_of(i));
                 unchanged();
                 for (std::int32_t i = 0; i < count; ++i)
-                    must_hold(placed(i), entries[static_cast<std::size_t>(i)]);
+                    must_hold(placed(i), entry_of(i));
                 const StringHeader array{static_cast<char16_t*>(replacement.data()), count, count};
                 changed = true;
                 replacement.quarantine();
@@ -326,6 +417,7 @@ struct MessageDefinitions::Impl {
                     throw std::runtime_error("the asset does not hold its new entries");
                 replacement.release();
                 values.retire_array(structure, source.array.data, source.array.num, memory);
+                empty.cleanup();
             }
             for (auto& entry : prepared)
                 entry.value.cleanup();
@@ -348,6 +440,7 @@ struct MessageDefinitions::Impl {
             outcome.error = unknown ? IF_WRITE_FAILED : IF_INVALID_ARGUMENT;
             publication.table_observed(service, asset, outcome, error.what());
         }
+        return true;
     }
 };
 

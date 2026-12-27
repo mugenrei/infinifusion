@@ -53,6 +53,23 @@ struct Backend {
         return true;
     }
 
+    static bool remove_entry(bool& removed, void* function, void* property, void* map, const void* key) {
+        struct Helper {
+            void *key_property, *value_property, *map;
+            std::array<std::uint8_t, 24> layout;
+            std::uint32_t flags;
+        } helper{};
+        static_assert(offsetof(Helper, layout) == 0x18 && offsetof(Helper, flags) == 0x30);
+        const auto* from = static_cast<const std::uint8_t*>(property);
+        if (!platform::safe_copy(from + 0x78, &helper.key_property, 2 * sizeof(void*)) ||
+            !platform::safe_copy(from + 0x88, &helper.layout, sizeof(helper.layout)) ||
+            !platform::safe_copy(from + 0xA0, &helper.flags, sizeof(helper.flags)))
+            return false;
+        helper.map = map;
+        using Remove = bool (*)(Helper*, const void*);
+        return call(removed, reinterpret_cast<Remove>(function), &helper, key);
+    }
+
     static bool make_name(void* function, std::vector<char16_t>& text, unreal::Name& name) {
         using Construct = void (*)(unreal::Name*, const char16_t*, std::uint32_t);
         return call(reinterpret_cast<Construct>(function), &name, text.data(), 1);

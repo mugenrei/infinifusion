@@ -214,14 +214,14 @@ smtvv.save_load.Delete(ListIndex: integer) -> boolean
 | --- | --- | --- |
 | `ListIndex` | integer | the slot |
 
-**Gives** whether it worked
+**Gives** whether it worked; on the Switch it gave `false` for a save that was gone afterwards, so ask `Check`
 
 > [!WARNING]
 > It does not ask, and the save is gone.
 
 **Called by** 3 functions of the game's Blueprints, in `BP_DebugSysSaveLoad`, `SysMenu_DeleteCtrl`.
 
-*Read in its code. From the game's own Blueprints that use it.*
+*Read in its code. From the game's own Blueprints that use it. Seen in the running game.*
 
 ### DeleteAsync
 
@@ -450,7 +450,7 @@ smtvv.save_load.Load(ListIndex: integer) -> boolean
 
 **Called by** 6 functions of the game's Blueprints, among them `BP_EventView_LoadSaveData_Game`, `BP_DebugSysSaveLoad`, `MapCommonCtrl`, `SysMenu_LoadCtrl`.
 
-*Read in its code. From the game's own Blueprints that use it.*
+*Read in its code. From the game's own Blueprints that use it. Seen in the running game.*
 
 ### LoadAllSaveDataHeader
 
@@ -529,11 +529,11 @@ smtvv.save_load.Save(ListIndex: integer) -> boolean
 **Gives** whether it worked
 
 > [!WARNING]
-> It overwrites the slot without asking.
+> It overwrites the slot without asking. It leaves out the place and the language, which the save window adds: the load window shows a wrong place and has the player enter a new name before it loads, as after a change of language.
 
 **Called by** 5 functions of the game's Blueprints, in `BP_DebugDLC_ClearAllSaveFlag`, `BP_DebugDefeatedLuciferFlag`, `BP_DebugSysSaveLoad`, `SysMenu_SaveCtrl`.
 
-*Read in its code. From the game's own Blueprints that use it.*
+*Read in its code. From the game's own Blueprints that use it. Seen in the running game.*
 
 ### SaveAsync
 
@@ -548,7 +548,7 @@ smtvv.save_load.SaveAsync(ListIndex: integer)
 | `ListIndex` | integer | the slot |
 
 > [!WARNING]
-> It overwrites the slot without asking.
+> It overwrites the slot without asking. It leaves out the place and the language, which the save window adds: the load window shows a wrong place and has the player enter a new name before it loads, as after a change of language.
 
 **Called by** no Blueprint of the game.
 

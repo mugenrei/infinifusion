@@ -104,8 +104,8 @@ void rom_mounted(const char* name) {
         mounted.send();
         if (!result && !platform::bind_sdk_threads(filesystem_sdk_base))
             log("INFINIFUSION_SWITCH SDK thread functions not certified; client worker unavailable\n");
-        if (!result && !platform::bind_sdk_memory(filesystem_sdk_base))
-            log("INFINIFUSION_SWITCH SDK memory functions not certified; module heap cannot grow\n");
+        if (!result && !platform::bind_module_heap(filesystem_main_base, filesystem_sdk_base))
+            log("INFINIFUSION_SWITCH memory functions not certified; module heap cannot grow\n");
         if (!result)
             runtime::start_mounted_runtime("if_sd");
     }
@@ -217,6 +217,15 @@ extern "C" __attribute__((visibility("default"))) void infinifusion_switch_init(
     runtime::set_api_hooks_ready(ready);
 
     runtime::set_unit_cap_ready(installed("unit_cap", runtime::install_unit_cap_hook(main_base)));
+
+    runtime::set_hits_ready(installed("hit_check", runtime::install_hit_check_hook(main_base)) &&
+                            installed("hit_mp", runtime::install_hit_mp_hook(main_base)) &&
+                            installed("hit_hp", runtime::install_hit_hp_hook(main_base)));
+
+    installed("unite", runtime::install_unite_hook(main_base));
+
+    runtime::set_saves_ready(installed("save_body", runtime::install_save_body_hook(main_base)) &&
+                             installed("save_state", runtime::install_save_state_hook(main_base)));
 
     const bool script_body = installed("script_body", runtime::install_script_body_hook(main_base));
     const bool process_internal =

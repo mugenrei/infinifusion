@@ -199,11 +199,11 @@ public:
                      "invoke an object or existing class defaults, not the UClass itself");
             auto* function = function_named(out, identity.klass, call.function);
             if (!function)
-                fail(Code::PathNotFound,
-                     no_function(out, identity.klass,
-                                 call.target.target.starts_with('/') ? object_path_cached(out, identity.klass)
-                                                                     : call.target.target,
-                                 call.function));
+                fail(Code::PathNotFound, no_function(out, identity.klass,
+                                                     call.target.target.str().starts_with('/')
+                                                         ? object_path_cached(out, identity.klass)
+                                                         : call.target.target.str(),
+                                                     call.function));
             const auto flags =
                 required<std::uint32_t>(function, bindings_.reflection_layout().function_flags);
             if (flags & (0x40u | 0x10000u | 0x100000u))
@@ -310,6 +310,9 @@ public:
                 }
             }
 
+            const MapEntries entries = [&](void* property, void* map, core::PathSegment& key) {
+                return bridge_.entry(property, map, key, object);
+            };
             if (!call.expected_properties.empty()) {
                 const auto expected = infinifusion::json::parse(call.expected_properties);
                 if (!expected.value || !expected.value->object())
@@ -317,7 +320,8 @@ public:
                 conditions.reserve(expected.value->object()->size());
                 for (const auto& [path, value] : *expected.value->object()) {
                     std::string why;
-                    auto leaf = resolve_leaf(bindings_, identity.klass, object, path, why, true, true);
+                    auto leaf = resolve_leaf(bindings_, identity.klass, object, path, why, true, true,
+                                             nullptr, entries);
                     if (!leaf)
                         fail(Code::PathNotFound, "invocation condition: " + why);
                     conditions.push_back(
@@ -370,8 +374,8 @@ public:
 
             for (auto& condition : conditions) {
                 std::string why;
-                auto current =
-                    resolve_leaf(bindings_, identity.klass, object, condition.path, why, true, true);
+                auto current = resolve_leaf(bindings_, identity.klass, object, condition.path, why, true,
+                                            true, nullptr, entries);
                 if (!current || current->property != condition.selected.property ||
                     current->layout_trace != condition.selected.layout_trace) {
                     quarantine();

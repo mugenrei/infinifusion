@@ -9,30 +9,31 @@ listed in the [reference](REFERENCE.md#unrealdata_table).
 
 ## The example in each form
 
-The camera's field of view, only while the row holds the game's 65:
+The Nahobino closer to you in the status screen (the game's distance is 403), only while the row is the
+one the game made for them:
 
 ```json
 { "unreal.data_table": [
-    { "asset": "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl",
-      "row": "NewRow_", "expect": { "Camera_FOV": 65 }, "set": { "Camera_FOV": 95 } } ] }
+    { "asset": "/Game/Blueprints/Camp/Status/StatusCameraSetUpTable",
+      "row": "Pla603_C", "expect": { "DevilID": 2 }, "set": { "pos": { "Y": 320 } } } ] }
 ```
 
 ```lua
-unreal.data_table { asset = "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl",
-                    row = "NewRow_", expect = { Camera_FOV = 65 }, set = { Camera_FOV = 95 } }
+unreal.data_table { asset = "/Game/Blueprints/Camp/Status/StatusCameraSetUpTable",
+                    row = "Pla603_C", expect = { DevilID = 2 }, set = { pos = { Y = 320 } } }
 ```
 
 ```cpp
 mod.define("unreal.data_table",
-    sdk::object({{"asset", "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl"},
-                 {"row", "NewRow_"},
-                 {"expect", sdk::object({{"Camera_FOV", 65}})},
-                 {"set", sdk::object({{"Camera_FOV", 95}})}}));
+    sdk::object({{"asset", "/Game/Blueprints/Camp/Status/StatusCameraSetUpTable"},
+                 {"row", "Pla603_C"},
+                 {"expect", sdk::object({{"DevilID", 2}})},
+                 {"set", sdk::object({{"pos", sdk::object({{"Y", 320}})}})}}));
 ```
 
-`Camera_FOV` is the authored name of the field
-`Camera_FOV_12_706467AF40ACBCF117A47CBACC9E162F`; either works
-([Names](REFERENCE.md#names)). One table, four kinds of change:
+`pos` is the authored name of the field `pos_20_8B57EFBC4128EF74F26243977FA0A16E`;
+either works ([Names](REFERENCE.md#names)). It holds a struct, the place of the camera:
+what `set` does not name, `X` and `Z`, stays as it is. One table, four kinds of change:
 
 ```json
 { "unreal.data_table": [
@@ -52,6 +53,21 @@ mod.define("unreal.data_table",
   hold those values, or it is left as the game has it.
 - `remove` deletes the row and succeeds if it is already gone. It takes no `from`
   or `set`.
+
+## A row found by what it holds
+
+Many tables of the game name their rows by hand, and find one by a number in it. So does `from`:
+
+```json
+{ "unreal.data_table": [
+    { "asset": "/Game/Blueprints/Map/Garden/Tables/GardenDevilParamTable", "row": "my_demon",
+      "from": { "where": { "DevilID": 58 } }, "set": { "DevilID": 1004 } } ] }
+```
+
+- `where` takes the row's own fields and their values. All of them must be there, as the game loaded them.
+- If several rows hold them, each is copied: the first as `my_demon`, the others as `my_demon_2`, `my_demon_3`
+  and so on, all with your `set`. A name the table has already is passed over.
+- If none does, the definition is refused and the log says what was looked for.
 
 ## Where a row goes
 
@@ -84,7 +100,13 @@ count.
 ## Ownership
 
 - Ownership is per row and per top-level field. Members inside one field (a
-  struct, an array) belong to that field as one value.
+  struct, an array) belong to that field as one value. What a row is made from (`from`) is
+  decided on its own: a stronger mod that only sets a field of it leaves the rest of the
+  copy as it is.
+- If the table cannot take what one mod asks of a row, that mod's changes to the row are
+  left out and the others' go in, also those it had won. If it is the mod that makes the
+  row, another mod's `from` for the same row takes its place; without one there is no row,
+  and the log of the others names that mod.
 - Row and field names that differ only in ASCII case, and a field's exact and
   authored names, are the same row or field.
 - When two mods set the same field, the usual priority rules pick one, even if
@@ -105,11 +127,15 @@ When the game loads a table with definitions, Infinifusion:
 3. Only then writes the rows, using the engine's own add and remove row
    functions, and reads every row back to confirm.
 
+This happens while the table loads, before the game reads it. The engine cannot load
+a second asset in that moment. So if a value names one that is not loaded yet, such as
+another music cue, all rows of that table go in with the next frame. The log says so.
+
 `table_state(asset, &state)` (native) returns the latest publication of a table:
 
 | `IF_TableState` field | Meaning |
 | --- | --- |
-| `state` | `IF_TABLE_APPLIED`, `IF_TABLE_REJECTED`, `IF_TABLE_OUTCOME_UNKNOWN` (or `IF_TABLE_WAITING`) |
+| `state` | `IF_TABLE_APPLIED`, `IF_TABLE_REJECTED`, `IF_TABLE_OUTCOME_UNKNOWN`, or `IF_TABLE_WAITING`: the rows go in with the next frame |
 | `error`, `message` | Why it was rejected, or what was published and which rows were refused |
 | `application` | Increases with each publication |
 | `updated_rows`, `added_rows`, `removed_rows`, `imported_fields` | Counts from that publication |

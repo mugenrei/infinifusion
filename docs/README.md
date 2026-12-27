@@ -18,6 +18,14 @@ This is a whole file of a mod. It renames Pixie:
       "set": { "MessageTextPages": [ "Mugen" ] } } ] }
 ```
 
+And this is a whole script. The Nahobino takes half the damage in every battle:
+
+```lua
+smtvv.battle.hit.on("post", function(hit)
+    if hit.target.place == 0 then hit.damage = hit.damage / 2 end
+end)
+```
+
 ## Where to go
 
 - [Install it](install.md)
@@ -33,7 +41,7 @@ This is a whole file of a mod. It renames Pixie:
 - [Look up a function](game/README.md)
   What the game's 2,433 functions do, take and give, and the rules of its battles, fusions and level-ups.
 - [Write a script](lua/first-script.md)
-  Lua that reads the game, changes what it decides and calls its functions.
+  Lua that follows a battle, changes what the game decides, and remembers things in the save.
 - [Move an older mod over](from-1x.md)
   Mods for 1.0, 1.1 and 1.2 do not load any more. Most take a few minutes.
 - [Read the reference](REFERENCE.md)
@@ -44,10 +52,11 @@ Something doesn't work? [Start with the log](troubleshooting.md).
 ## Good to know
 
 - It works with the Steam version, build 17140961, and with version 1.0.3 on a Switch with
-  Atmosphere. I haven't tested any other version. On the console test mods and the
-  [example quest](cases/first-request.md) worked; a battle, a fusion and a long session are not checked yet.
+  Atmosphere. I haven't tested any other version. On the console I have checked the map, menus, battles, fusions and the
+  [example quest](cases/first-request.md), always in handheld mode. Docked mode and hours of play are not checked yet.
 - It is one `winmm.dll` on Steam. It needs no UE4SS and no other loader.
-- It never writes your save files. What you do in the game with a mod is saved like anything else:
-  a demon you fused, an item you got.
+- It never edits a save you have. What you do in the game with a mod is saved like anything else: a demon you
+  fused, an item you got. A mod can also keep something of its own in the saves you make, such as how far its quest
+  is. The game loads such a save without Infinifusion too.
 - It does not make new models, textures or animations. Those still go in a `.pak`, and
   Infinifusion wires them into the game's tables.

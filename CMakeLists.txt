@@ -58,7 +58,10 @@ add_library(winmm SHARED
     src/formats/tbcr.cpp
     src/formats/tbcr_schema.cpp
     src/formats/text_languages.cpp
+    src/game/battle.cpp
     src/game/constants.cpp
+    src/game/demon_pairs.cpp
+    src/game/save_part.cpp
     src/game/unit.cpp
     src/game/unit_cap.cpp
     src/host/api_host.cpp
@@ -67,7 +70,10 @@ add_library(winmm SHARED
     src/host/definitions.cpp
     src/host/event_script.cpp
     src/host/mod_client.cpp
+    src/host/mod_functions.cpp
     src/host/mods.cpp
+    src/host/save_data.cpp
+    src/host/settings.cpp
     src/host/tbcr_service.cpp
     src/host/values.cpp
     src/platform/memory.cpp
@@ -84,7 +90,7 @@ add_library(winmm SHARED
     src/runtime/windows/lifecycle_hooks.cpp
     src/runtime/windows/log.cpp
     src/runtime/windows/object_access.cpp
-    src/runtime/windows/object_serial.cpp
+    src/runtime/windows/object_operations.cpp
     src/runtime/windows/rule_hooks.cpp
     src/runtime/windows/runtime.cpp
     src/runtime/windows/value_operations.cpp
@@ -95,15 +101,16 @@ add_library(winmm SHARED
     src/unreal/engine_text.cpp
     src/unreal/function_hooks.cpp
     src/unreal/game_services.cpp
+    src/unreal/inherited_values.cpp
     src/unreal/managed_value_bridge.cpp
     src/unreal/materials.cpp
     src/unreal/message_definition_provider.cpp
     src/unreal/mmi_source_publisher.cpp
     src/unreal/object_discovery.cpp
     src/unreal/object_inspection.cpp
+    src/unreal/object_operations.cpp
     src/unreal/object_property_provider.cpp
     src/unreal/object_reflection.cpp
-    src/unreal/object_serial.cpp
     src/unreal/object_targets.cpp
     src/unreal/property_chain.cpp
     src/unreal/property_import.cpp
@@ -114,6 +121,7 @@ add_library(winmm SHARED
     src/unreal/sparse_containers.cpp
     src/unreal/table_definition_provider.cpp
     src/unreal/value_reader.cpp
+    src/unreal/widgets.cpp
     src/bootstrap/proxy_stubs.asm
     src/bootstrap/winmm.def
 )

@@ -4046,6 +4046,9 @@ smtvv.party_data.SetNkmBattleUnitBlank(NkmIndex: integer, sw: boolean) -> boolea
 
 **Gives** whether there was room
 
+> [!WARNING]
+> It does not look whether the demon has a place already. With one demon in two places the game crashed after it fell.
+
 **Called by** 32 functions of the game's Blueprints, among them `MM_M016_E0885`, `MM_M016_E0885_Direct`, `MM_M060_E0763`, `MM_M060_E0764`.
 
 **See** [`SetNkmBattleUnit`](#setnkmbattleunit), [`GetNkmBattleUnitList`](#getnkmbattleunitlist)

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/value.hpp"
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -9,8 +8,8 @@
 namespace infinifusion::core {
 
 struct PathSegment {
-    enum class Kind { Field, Index } kind = Kind::Field;
-    std::string field;
+    enum class Kind { Field, Index, Key } kind = Kind::Field;
+    SharedText field;
     std::uint32_t index = 0;
     bool operator==(const PathSegment&) const = default;
 };
@@ -19,13 +18,14 @@ struct PropertyPath {
     std::vector<PathSegment> segments;
     static Result<PropertyPath> parse(std::string_view text);
     std::string string() const;
+    bool operator==(const PropertyPath&) const = default;
 };
 
 struct ResourceLocator {
-    std::string provider;
-    std::string target;
-    std::string row;
-    std::string class_guard;
+    SharedText provider;
+    SharedText target;
+    SharedText row;
+    SharedText class_guard;
 };
 
 enum class IdentityTracking { ObservedOnly, ObjectSerial, VerifiedStructuralEpoch };
@@ -41,27 +41,31 @@ struct TargetIdentity {
 struct Region {
     TargetIdentity identity;
 
-    std::string storage_key;
+    SharedText storage_key;
     std::uint64_t offset = 0;
     std::vector<std::uint8_t> byte_mask;
     FieldType type;
-    std::string canonical_path;
+    SharedText canonical_path;
 
-    std::string provider_certificate;
+    SharedText provider_certificate;
     IdentityTracking identity_tracking = IdentityTracking::ObservedOnly;
     bool restorable = false;
 
     bool whole_value = false;
 
-    std::string part;
+    SharedText part;
+
+    SharedText inside;
 
     bool byte_sequence = false;
+    bool operator==(const Region&) const = default;
 };
 
 struct Refusal {
     std::string row;
     std::string owner;
     std::string text;
+    std::string unmade{};
 };
 
 struct ReadResult {
@@ -77,13 +81,16 @@ public:
     virtual bool change_driven() const noexcept { return logical_definition(); }
 
     virtual bool logical_definition() const noexcept { return false; }
+
+    virtual bool stores() const noexcept { return true; }
     virtual Result<Region> bind(const ResourceLocator&, const PropertyPath&) = 0;
     virtual Result<Region> bind_owned(const ResourceLocator& locator, const PropertyPath& path,
                                       std::string_view) {
         return bind(locator, path);
     }
 
-    virtual std::optional<Result<ReadResult>> read_value(const ResourceLocator&, const PropertyPath&) {
+    virtual std::optional<Result<ReadResult>> read_value(const ResourceLocator&, const PropertyPath&,
+                                                         [[maybe_unused]] std::string_view mod) {
         return std::nullopt;
     }
 
@@ -104,6 +111,20 @@ public:
     virtual Result<std::vector<std::uint8_t>> read(const Region&) = 0;
 
     virtual Error write(const Region&, std::span<const std::uint8_t>) = 0;
+};
+
+class DefinitionProvider : public Provider {
+public:
+    bool logical_definition() const noexcept final { return true; }
+    bool stores() const noexcept final { return false; }
+    Error validate(const Region&) final { return {}; }
+    Result<std::vector<std::uint8_t>> read(const Region&) final { return nothing_stored(); }
+    Error write(const Region&, std::span<const std::uint8_t>) final { return nothing_stored(); }
+
+private:
+    static Error nothing_stored() {
+        return make_error(ErrorCode::CapabilityUnavailable, "A definition provider stores nothing");
+    }
 };
 
 }

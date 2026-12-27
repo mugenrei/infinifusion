@@ -390,7 +390,7 @@ A fighter's stats, skills and affinities in a battle: what `GetBtlCharaData` of 
 | `m_CharType` | [E_BTL_CHAR_TYPE](enums.md#e_btl_char_type) | what it is: the protagonist, one of the player's demons, an enemy, a guest … |
 | `m_Flag` | integer | 0 for enemies in the battles looked at; what it does is not known |
 | `m_Id` | integer | the kind of demon, by number; 0 the Nahobino |
-| `m_StockIndex` | integer | its place in the player's stock; -1 for anybody else |
+| `m_StockIndex` | integer | its position in the stock's order, not its `NkmIndex`; -1 for anybody else |
 | `m_BaseParam` | [BtlParamData](structs.md#btlparamdata) | its stats before passives |
 | `m_SkillParam` | [BtlParamData](structs.md#btlparamdata) | its stats with passives; the HP and MP it has now are here |
 | `m_Status` | integer | its ailments, a sum of bits: 1 shifted by the number in [E_BAD_STATUS](enums.md#e_bad_status); so 2 means it has fallen |
@@ -409,7 +409,7 @@ A fighter's stats, skills and affinities in a battle: what `GetBtlCharaData` of 
 | `m_SkilMoonAgeTurn` | list of integer | 0 for each skill in the battles looked at |
 | `m_BaseDefenceAishou` | list of integer | its affinities by nature, in the order of [E_ATTRIBUTE_TYPE](enums.md#e_attribute_type), as `m_DefenceAishou` of [DevilBaseData](structs.md#devilbasedata) |
 | `m_SkillDefenceAishou` | list of integer | its affinities with passives |
-| `m_ApplyBarrierDefenceAishou` | list of integer | its affinities with passives and shields: what counts for a hit |
+| `m_ApplyBarrierDefenceAishou` | list of integer | its affinities with passives and shields, as the player is shown them; made new by ApplyBarrierSkillIncludedDefenceAishou |
 | `m_BaseTekisei` | list of integer | its potentials by nature, in the order of [E_SKILL_TEKISEI_CATEGORY](enums.md#e_skill_tekisei_category) |
 | `m_SkillTekisei` | list of integer | its potentials with passives: what counts |
 | `m_UniqueSkillTekisei` | list of integer | what Innate Skills add to its potentials |
@@ -594,7 +594,7 @@ A fighter in a battle: what `GetBtlPartyData` of the [party](classes/BattleParty
 | `m_ActEndBy` | [E_BAD_STATUS](enums.md#e_bad_status) | the ailment that ended its turn |
 | `m_CharData` | [BtlCharData](structs.md#btlchardata) | its stats, skills and affinities |
 | `m_PlayerIndex` | integer | -1 for everybody in the battles looked at |
-| `m_NkmIndex` | integer | its place in the player's stock; -1 for anybody else |
+| `m_NkmIndex` | integer | a demon's number in the party's data, the `NkmIndex` other functions take; -1 for anybody else |
 | `m_ActCounter` | integer | how many actions it has taken in this battle |
 | `m_LocalActNum` | integer | the number of the battle's action that was its last one |
 | `m_HomeTransform` | [Transform](engine/values.md#transform) | where it stands when it does nothing |
@@ -3548,7 +3548,7 @@ What an action did to one target. The lists have one value for each hit.
 
 ### SkillAutoErupt
 
-What an automatic skill does, as `smtvv.skill_data.GetSkillAutoEruptData` gives it. Most fields are left from an older design and are 0 in all of the game's 263 automatic skills: what such a skill does is in `m_AutoExtraEffect`.
+What an automatic skill does, as `smtvv.skill_data.GetSkillAutoEruptData` gives it. Most of what such a skill does is in `m_AutoExtraEffect`. Many fields are left from an older design: they are 0 in all of the game's 263 automatic skills, and nothing in the game uses them.
 
 | Field | Type | |
 | --- | --- | --- |
@@ -3559,48 +3559,48 @@ What an automatic skill does, as `smtvv.skill_data.GetSkillAutoEruptData` gives 
 | `m_MaxHPValue` | integer | how much it adds to the maximum HP, in percent |
 | `m_MaxMPValue` | integer | how much it adds to the maximum MP, in percent |
 | `m_Counter` | integer | the chance to strike back, in percent |
-| `m_FriendCounter` | integer | 0 in every skill |
-| `m_Str` | integer | 0 in every skill |
-| `m_Vit` | integer | 0 in every skill |
-| `m_Mgi` | integer | 0 in every skill |
-| `m_Agi` | integer | 0 in every skill |
-| `m_Luc` | integer | 0 in every skill |
-| `m_CounterRate` | integer | 0 in every skill |
-| `m_BstRate` | integer | 0 in every skill |
-| `m_EXPRate` | integer | 0 in every skill |
-| `m_CriticalRate` | integer | 0 in every skill |
-| `m_Kantuu` | integer | 0 in every skill |
-| `m_WinRec` | integer | 0 in every skill |
+| `m_FriendCounter` | integer | 0 in every skill; nothing uses it |
+| `m_Str` | integer | how many points it adds to the stat; 0 in every skill of the game |
+| `m_Vit` | integer | how many points it adds to the stat; 0 in every skill of the game |
+| `m_Mgi` | integer | how many points it adds to the stat; 0 in every skill of the game |
+| `m_Agi` | integer | how many points it adds to the stat; 0 in every skill of the game |
+| `m_Luc` | integer | how many points it adds to the stat; 0 in every skill of the game |
+| `m_CounterRate` | integer | 0 in every skill; nothing uses it |
+| `m_BstRate` | integer | 0 in every skill; nothing uses it |
+| `m_EXPRate` | integer | 0 in every skill; nothing uses it |
+| `m_CriticalRate` | integer | 0 in every skill; nothing uses it |
+| `m_Kantuu` | integer | an element's number in seven skills without a name, 0 in all others; nothing uses it |
+| `m_WinRec` | integer | 0 in every skill; nothing uses it |
 | `m_ClenchingType` | integer | how it survives a deadly attack: 1 with 1 HP, 2 with all HP |
-| `m_Kind` | integer | 5 for one that changes an element, 6 for all others: its number in [E_SKILL_TYPE](enums.md#e_skill_type) |
+| `m_Kind` | integer | 5 for one that changes an element, 6 for all others: its number in [E_SKILL_TYPE](enums.md#e_skill_type); nothing uses it |
 | `m_Attr` | integer | the element it is about, by its number in [E_ATTRIBUTE_TYPE](enums.md#e_attribute_type); 29 healing |
 | `m_EruptType` | integer | what it does with that element, by its number in [E_AUTO_SKILL_EFT_TYPE](enums.md#e_auto_skill_eft_type): 1 resists, 2 blocks, 3 repels, 4 drains |
-| `m_Dead` | integer | 0 in every skill |
-| `m_Poison` | integer | 0 in every skill |
-| `m_Vertigo` | integer | 0 in every skill |
-| `m_Confuse` | integer | 0 in every skill |
-| `m_Charm` | integer | 0 in every skill |
-| `m_Sleep` | integer | 0 in every skill |
-| `m_Close` | integer | 0 in every skill |
-| `m_Stray` | integer | 0 in every skill |
-| `m_Stone` | integer | 0 in every skill |
-| `m_Dazzle` | integer | 0 in every skill |
-| `m_Burn` | integer | 0 in every skill |
-| `m_Freeze` | integer | 0 in every skill |
-| `m_Shock` | integer | 0 in every skill |
-| `m_Laceration` | integer | 0 in every skill |
-| `m_Mud` | integer | 0 in every skill |
-| `m_Phisics` | integer | 1 if the resistance it gives is to this element |
-| `m_Fire` | integer | 1 if the resistance it gives is to this element |
-| `m_Ice` | integer | 1 if the resistance it gives is to this element |
-| `m_Thunder` | integer | 1 if the resistance it gives is to this element |
-| `m_Wind` | integer | 1 if the resistance it gives is to this element |
-| `m_Dark` | integer | 1 if the resistance it gives is to this element |
-| `m_Light` | integer | 1 if the resistance it gives is to this element |
+| `m_Dead` | integer | 0 in every skill; nothing uses it |
+| `m_Poison` | integer | 0 in every skill; nothing uses it |
+| `m_Vertigo` | integer | 0 in every skill; nothing uses it |
+| `m_Confuse` | integer | 0 in every skill; nothing uses it |
+| `m_Charm` | integer | 0 in every skill; nothing uses it |
+| `m_Sleep` | integer | 0 in every skill; nothing uses it |
+| `m_Close` | integer | 0 in every skill; nothing uses it |
+| `m_Stray` | integer | 0 in every skill; nothing uses it |
+| `m_Stone` | integer | 0 in every skill; nothing uses it |
+| `m_Dazzle` | integer | 0 in every skill; nothing uses it |
+| `m_Burn` | integer | 0 in every skill; nothing uses it |
+| `m_Freeze` | integer | 0 in every skill; nothing uses it |
+| `m_Shock` | integer | 0 in every skill; nothing uses it |
+| `m_Laceration` | integer | 0 in every skill; nothing uses it |
+| `m_Mud` | integer | 0 in every skill; nothing uses it |
+| `m_Phisics` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
+| `m_Fire` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
+| `m_Ice` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
+| `m_Thunder` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
+| `m_Wind` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
+| `m_Dark` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
+| `m_Light` | integer | 1 if the resistance it gives is to this element; the game goes by `m_Attr` |
 | `m_Rank` | integer | its rank, 0 to 31. [Fusion](rules/fusion.md) uses it to choose and to price |
 | `m_Keishou` | integer | 1 if fusion can hand it on |
 | `m_LibEntry` | integer | 1 if it counts as a skill the player can know |
-| `m_GetSkillSource` | integer | 1 to 20 for skills fusion can hand on; what it does is not known |
+| `m_GetSkillSource` | integer | 1 to 20 for skills fusion can hand on; nothing uses it |
 | `m_IsUniqueSkill` | integer | 1 for an Innate Skill |
 | `m_AutoExtraEffect` | list of [AutoSkillExtraEffectData](structs.md#autoskillextraeffectdata) | the two effects it has |
 

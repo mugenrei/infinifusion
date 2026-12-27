@@ -4,7 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <stdexcept>
+#include <string_view>
 
 namespace infinifusion::unreal {
 
@@ -24,9 +27,15 @@ struct ValuePublicationSupport {
     bool table{}, message{};
 };
 
+struct NotLoaded : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 class ValueOperations {
 public:
     virtual ~ValueOperations() = default;
+
+    std::function<void(void* property, std::string_view reference)> before_reference;
     virtual ValuePublicationSupport publication_operations() noexcept = 0;
     virtual std::optional<ValueLifecycle> structure_lifecycle(void*) noexcept = 0;
     virtual std::optional<ValueLifecycle> property_lifecycle(void*) noexcept = 0;
@@ -50,6 +59,15 @@ public:
     virtual bool validate_table(void* table) noexcept = 0;
     virtual bool add_row(void* table, Name key, const void* initialized_source) noexcept = 0;
     virtual bool remove_row(void* table, Name key) noexcept = 0;
+
+    virtual bool put_entry(void* , void* , const void* ,
+                           const void* ) noexcept {
+        return false;
+    }
+    virtual bool remove_entry(void* , void* , const void* ,
+                              bool& ) noexcept {
+        return false;
+    }
 };
 
 }

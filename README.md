@@ -6,8 +6,8 @@
 </h1>
 
 Infinifusion lets you use and make mods for Shin Megami Tensei V: Vengeance, on Steam and on a Switch with Atmosphere. A mod is a
-folder with small text files. JSON changes the game's data: tables, text, stats, Blueprints. Lua adds rules that react to the game
-while you play. Two mods can change the same table and both work.
+folder with small text files. JSON changes the game's data: tables, text, stats, Blueprints. It can add a skill or a demon. Lua adds rules
+that react to the game while you play: a battle, an enemy that decides for itself, a quest. Two mods can change the same table and both work.
 
 **[The documentation](https://mugenrei.com/infinifusion/)** has everything: how to install it, a first mod, guides,
 lists of IDs, [what the game's 2,433 functions do](https://mugenrei.com/infinifusion/#/game/), and the full reference.
@@ -19,6 +19,14 @@ This is a whole file of a mod. It renames Pixie:
     { "asset": "/Game/Blueprints/Gamedata/BinTable/Common/CharacterName",
       "label": "CHR_NAME_059_PIXIE",
       "set": { "MessageTextPages": [ "Mugen" ] } } ] }
+```
+
+And this is a whole script. The Nahobino takes half the damage in every battle:
+
+```lua
+smtvv.battle.hit.on("post", function(hit)
+    if hit.target.place == 0 then hit.damage = hit.damage / 2 end
+end)
 ```
 
 It works with the Steam version, build 17140961, and with version 1.0.3 on the Switch. I haven't tested other versions. It is one

@@ -1,4 +1,6 @@
+#include "game/battle.hpp"
 #include "game/constants.hpp"
+#include "game/demon_pairs.hpp"
 #include "game/facts.hpp"
 #include "game/unit_cap.hpp"
 #include "platform/services.hpp"
@@ -15,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace infinifusion::runtime::windows {
@@ -172,6 +175,92 @@ bool hook_stat_items(EntryHooks& hooks) {
     return true;
 }
 
+bool hook_passive_numbers(std::uint8_t* image) {
+    const auto& sites = build::Capacity::passive_skills;
+    if (!certified(address(image), sites))
+        return false;
+    std::vector<game::code_sites::Edit> edits;
+    auto* const memory = near_code(image + sites.front().rva, [&](std::uint64_t at) {
+        auto range = game::code_sites::second_range(sites, game::mod_passives, address(image), at);
+        if (!range)
+            return std::vector<std::uint8_t>{};
+        edits = std::move(range.value().edits);
+        return std::move(range.value().code);
+    });
+    if (!memory)
+        return false;
+    const auto result = game::code_sites::apply(edits, writer(image));
+    if (!result.changed) {
+        log_line("ERROR", "Passive skill numbers: " + result.message);
+        if (!result.uncertain)
+            VirtualFree(memory, 0, MEM_RELEASE);
+    }
+    return result.changed;
+}
+
+using HitCheck = std::remove_pointer_t<game::Battle::HitCheck>;
+using HitHp = std::remove_pointer_t<game::Battle::HitHp>;
+using HitMp = std::remove_pointer_t<game::Battle::HitMp>;
+std::atomic<HitCheck*> g_hit_check{};
+std::atomic<HitHp*> g_hit_hp{};
+std::atomic<HitMp*> g_hit_mp{};
+
+std::uint8_t hit_check(void* hit, bool forecast) {
+    auto* const original = g_hit_check.load(std::memory_order_relaxed);
+    std::optional<std::uint8_t> answer;
+    with_api("whether a hit lands",
+             [&](ApiRuntime& api) { answer = api.engine().hit_check(hit, forecast, original); });
+    return answer ? *answer : original(hit, forecast);
+}
+std::int32_t hit_hp(void* hit, bool damage, float critical, float scale, std::uint8_t kind, bool reflected) {
+    auto* const original = g_hit_hp.load(std::memory_order_relaxed);
+    std::optional<std::int32_t> answer;
+    with_api("the HP of a hit", [&](ApiRuntime& api) {
+        answer = api.engine().hit_hp(hit, damage, critical, scale, kind, reflected, original,
+                                     g_hit_mp.load(std::memory_order_relaxed));
+    });
+    return answer ? *answer : original(hit, damage, critical, scale, kind, reflected);
+}
+std::int32_t hit_mp(void* hit, bool damage, float critical, float scale, std::uint8_t kind) {
+    auto* const original = g_hit_mp.load(std::memory_order_relaxed);
+    std::optional<std::int32_t> answer;
+    with_api("the MP of a hit", [&](ApiRuntime& api) {
+        answer = api.engine().hit_mp(hit, damage, critical, scale, kind, original);
+    });
+    return answer ? *answer : original(hit, damage, critical, scale, kind);
+}
+
+bool hook_hits(EntryHooks& hooks) {
+    return hooks.install("Hit check", build::Hits::check, hit_check, g_hit_check) &&
+           hooks.install("Hit MP", build::Hits::mp, hit_mp, g_hit_mp) &&
+           hooks.install("Hit HP", build::Hits::hp, hit_hp, g_hit_hp);
+}
+
+std::atomic<std::remove_pointer_t<game::DemonPairs::Unite>*> g_unite{};
+
+std::int32_t unite(std::int32_t demon, std::int32_t other) {
+    auto* const original = g_unite.load(std::memory_order_relaxed);
+    std::optional<std::int32_t> answer;
+    with_api("what two demons make",
+             [&](ApiRuntime& api) { answer = api.engine().unite(demon, other, original); });
+    return answer ? *answer : original(demon, other);
+}
+
+std::atomic<std::uint64_t (*)(void*, void*)> g_save_body{};
+std::atomic<std::uint64_t (*)(void*, void*, std::uint8_t)> g_save_state{};
+
+std::uint64_t save_body(void* body, void* archive) {
+    const auto result = g_save_body.load(std::memory_order_relaxed)(body, archive);
+    with_api("what mods keep in a save", [&](ApiRuntime& api) { api.engine().save_file(body, archive); });
+    return result;
+}
+std::uint64_t save_state(void* state, void* body, std::uint8_t saving) {
+    const auto result = g_save_state.load(std::memory_order_relaxed)(state, body, saving);
+    with_api("a game that is saved or loaded",
+             [&](ApiRuntime& api) { api.engine().save_state(body, saving != 0); });
+    return result;
+}
+
 }
 
 void offer_rules(EntryHooks& hooks, ApiRuntime& api) {
@@ -186,7 +275,25 @@ void offer_rules(EntryHooks& hooks, ApiRuntime& api) {
         api.engine().enable_stat_item_limits();
     else
         log_line("WARN", "Stat item functions unavailable; smtvv.stat_item_limit is not offered");
+    if (hook_hits(hooks))
+        api.engine().enable_hits();
+    else
+        log_line("WARN", "Hit functions unavailable; smtvv.battle.hit is not offered");
+    if (!hooks.install("Demon pairs", build::DemonPairs::unite, unite, g_unite))
+        log_line("WARN", "The function that says what two demons make is not as expected; mods' demons make "
+                         "nothing with others");
+    if (hooks.install("Save body", build::Saves::body, save_body, g_save_body) &&
+        hooks.install("Save state", build::Saves::state, save_state, g_save_state))
+        api.engine().enable_saves(build::Saves::layout);
+    else
+        log_line("WARN", "Save functions unavailable; infinifusion.save is not offered");
     api.engine().enable_capacities(address(image), build::Capacity::bindings, writer(image));
+    if (hook_passive_numbers(image))
+        api.engine().enable_passive_numbers();
+    else
+        log_line(
+            "WARN",
+            "The places that tell passive skills by their number are not as expected; mods can add none");
 }
 
 }

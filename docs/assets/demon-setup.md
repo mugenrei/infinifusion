@@ -1,7 +1,8 @@
 # Model, lines and fusion scene
 
 Three [data tables](../concepts/data-tables.md) that a new demon needs. They say which model belongs to an ID, which message
-asset has its lines, and how it stands in the fusion scene. [Adding a new demon](../cases/new-demon.md) uses all three.
+asset has its lines, and how it stands in the fusion scene. [`smtvv.devil_data`](../cases/new-demon.md) fills the first and the last
+for you. The slot 1042 in the examples here is for a mod that does it by hand.
 
 ## DevilAssetTable
 

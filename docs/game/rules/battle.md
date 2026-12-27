@@ -138,12 +138,11 @@ Below 0, damage, ailments and healing lose the same numbers. MP then cost this m
 
 If two potentials can count for a skill, the higher one does. Level-based attacks have none.
 
-The numbers are table 2 of `SkillData`, 152 bytes for each row: `entry` 1 is damage, 2 ailments, 3 healing, 4 the MP of healing and support, 5 the MP of the others. The percent of a potential is the `i32` at 8 × (potential + 9) + 4. This makes +1 worth 20 % more damage (not tried in the game):
+The numbers are in [`potential_bonuses`](../../assets/skills/SkillData.md#table-potential_bonuses). This makes +1 worth 20 % more damage (not tried in the game):
 
 ```json
 { "smtvv.tbcr": [
-    { "asset": "/Game/Blueprints/Gamedata/BinTable/Battle/Skill/SkillData", "table": 2, "entry": 1, "record_size": 152,
-      "raw": [ { "offset": 84, "type": "i32", "value": 20 } ] } ] }
+    { "asset": "skill_data", "table": "potential_bonuses", "entry": 1, "set": { "plus_1": 20 } } ] }
 ```
 
 ## Press Turn icons
@@ -156,6 +155,8 @@ The numbers are table 2 of `SkillData`, 152 bytes for each row: `entry` 1 is dam
 | A weakness or critical hit, passing, a summon | Half an icon: a solid one starts to blink; if all blink already, one goes |
 | A miss, a blocked attack | 2 icons, blinking ones first |
 | An attack that is drained or repelled, a failed flight, the end of the turn | All |
+
+A skill can have a [special effect](../../assets/skills/SkillData.md#fields) that changes this: with 19 it costs nothing (no skill of the game has it, it works), with 38 it takes all, as Babylon Curse does.
 
 A side starts its turn with one icon for each fighter; an enemy brings `turn_icons` of them (bosses 2 to 8). There are never more than 8. The Miracle Articulate Discourse makes a good talk cost half.
 
@@ -281,6 +282,171 @@ The numbers of each enemy are data: `exp`, `macca` and `item_drops` of table `en
     { "asset": "nkm_base", "table": "godborn", "entry": 0, "set": { "item_drop_rate": 10000 } } ] }
 ```
 
+## The moments of a battle
+
+**Checked in the game**, on Windows. Infinifusion tells a script each moment of a battle: [`smtvv.battle`](../../REFERENCE.md#battles)
+has `start`, `turn`, `unit_turn`, `enemy_ai`, `action`, `hit`, `fall`, `place` and `finish`, with who acts, what they chose and what it did. Every enemy that
+falls gives the Nahobino some MP back:
+
+```lua
+smtvv.battle.fall.on(function(fall)
+    if fall.unit.side ~= "E_BTL_SIDE_ENEMY" then return end
+    local hero = smtvv.unit.get("E_PLAYER_NAHOBINO")
+    local battle = unreal.object.get(unreal.gameplay_statics.GetGameInstance(), "m_BattleMain")
+    local party = unreal.object.get(battle, "BattlePartySystem")
+    unreal.object.call(party, "SetHPMP", hero.place, math.min(hero.max_mp, hero.mp + 20), false)
+end)
+```
+
+**What the game itself runs**, for what the moments do not have. A battle goes from step to step, and each step has a function of the
+Blueprint `BattleMain` that runs once as it begins:
+
+| Step | Function of `BattleMain` | |
+| --- | --- | --- |
+| The battle begins | `SetStepStartEventFunc` | `m_NowActorPartyIndex` is still -1 |
+| A side's turn begins | `SetStepTurnStartEventFunc` | `m_NowActorPartyIndex` is still who acted last |
+| Somebody is about to act | `SetStepActionPreFunc` | The game puts their action in the queue here. It runs again after every extra action |
+| An action begins | `SetStepActionFunc` | |
+| An action is over | `SetStepActionAfterFunc` | Also after an extra action |
+| A side's turn ends | `SetStepTurnEndEventFunc`, `SetStepTurnEndFunc` | |
+| The battle is won | `SetStepResultFunc` | |
+
+Who acts is `m_NowActorPartyIndex` of `BattlePartySystem`.
+
+**One action** is an actor of the Blueprint `BattleCharAction`. All its hits are worked out in one call, `SetSkillFuncNew`: in `pre` everybody has the HP from before, in `post` the damage is done. The scene comes afterwards and only shows it.
+
+For the skill itself and what a hit does beside its damage, look at [its record](../../assets/skills/SkillData.md) first: that needs no script.
+
+### An extra action
+
+`smtvv.battle.act` lets any fighter do a whole action, with its scene and its cost, that takes no turn and no Press Turn icon. The first demon strikes with Zio (31) at whoever the Nahobino hits at a weakness:
+
+```lua
+smtvv.battle.action.on("post", function(action)
+    if action.unit.place ~= 0 or action.ordered_by then return end
+    local demon = smtvv.unit.get { place = 1 }
+    for _, hit in ipairs(action.results) do
+        if demon and hit.weak and not hit.fell then
+            smtvv.battle.act { unit = demon, skill = 31, targets = hit }
+        end
+    end
+end)
+```
+
+At the beginning of its turn the enemies' first fighter heals its side, before the turn's own action (100 is Media):
+
+```lua
+smtvv.battle.turn.on("pre", function(turn)
+    if turn.side ~= "E_BTL_SIDE_ENEMY" then return end
+    for _, unit in ipairs(turn.units) do
+        if unit.side == turn.side then return smtvv.battle.act { unit = unit, skill = 100 } end
+    end
+end)
+```
+
+- **Ask `ordered_by`** before you answer an action with another one, or one extra action brings the next, without end.
+- What it takes, when it happens and what is refused: [the reference](../../REFERENCE.md#battles).
+- For a skill that always brings another one, [`follow_up_skill`](../../assets/skills/SkillData.md#a-skill-that-follows) needs no script.
+
+### Only for one action, a turn, a battle
+
+[`smtvv.unit`](../../REFERENCE.md#smtvvunit) changes a fighter's affinities and counters for as long as you say and gives back what was there, also when the script stops. The Nahobino's fire skills pierce:
+
+```lua
+smtvv.battle.action.on("pre", function(action)
+    if action.unit.place ~= 0 or not action.skill then return end
+    if smtvv.skill_data.GetSkillBaseData(action.skill).m_AtkAttr[1] ~= 1 then return end
+    smtvv.unit { unit = action.unit, set = { counters = { E_BTL_CNT_KANTUU = 1 } }, lasts = "action" }
+end)
+```
+
+An enemy that resists took 80 before and 161 with it; one that blocks took nothing before and 171 with it.
+
+- An ailment can stop an action, and then it has no `"post"`. A change with `lasts = "action"` ends there too.
+- For what `smtvv.unit` has no field for, set it in `"pre"` with the game's functions and take it back in `"post"` and in `unit_turn` `"post"`.
+
+### The numbers of a hit
+
+**Checked in the game**, on Windows and on the Switch. Every hit asks [`smtvv.battle.hit`](../../REFERENCE.md#the-numbers-of-a-hit) twice: before the game draws, and when it is worked out. The game shows the number a mod sets, and whoever has no HP left falls. Every hit does 20 % more, for both sides:
+
+```lua
+smtvv.battle.hit.on("post", function(hit) hit.damage = hit.damage * 1.2 end)
+```
+
+The Nahobino's physical attacks always hit and are critical more often:
+
+```lua
+smtvv.battle.hit.on("pre", function(hit)
+    if hit.unit.place ~= 0 or hit.element ~= "physical" then return end
+    hit.accuracy = 255
+    hit.critical_rate = hit.critical_rate + 30
+end)
+```
+
+A shield takes the first 500 HP that the first demon would lose in a battle:
+
+```lua
+local shield = {}                                -- HP it still takes, by place.
+smtvv.battle.start.on(function() shield = { [1] = 500 } end)
+
+smtvv.battle.hit.on("post", function(hit)
+    local left = shield[hit.target.place] or 0
+    local taken = math.min(left, hit.damage)
+    shield[hit.target.place] = left - taken
+    hit.damage = hit.damage - taken
+end)
+```
+
+| You want | Write |
+| --- | --- |
+| Nobody falls by this hit | `hit.damage = math.min(hit.damage, hit.hp - 1)` |
+| Twice the healing | `hit.healing = hit.healing * 2` |
+| Attacks heal | `if hit.damage > 0 then hit.healing = hit.damage end` |
+| Healing hurts | `if hit.healing > 0 and hit.result == "E_BTL_REFLECT_RES_HIT" then hit.damage = hit.healing end` |
+| Attacks also take MP | `if hit.damage > 0 then hit.mp_damage = 20 end` |
+| Only what comes back at its sender | `if hit.reflected then ... end` |
+| Always critical, a physical attack | `hit.critical_rate = 255` in `"pre"` |
+| Never critical | `hit.critical_rate = -1000` in `"pre"` |
+
+- **What a critical hit needs**: `critical_rate` is one part of [the formula](#critical-hits). Level and luck add to it, and the level factor comes after it, so 0 is not never and 100 is not always. Counted with 50: 98 of 160 for a fighter of its target's level, 75 of 320 for demons far below it, all 80 for one 92 levels above; the formula says 58, 25 and 100 %. With 255 all are, with -1000 none, whatever the levels. Some never depend on it: under Omagatoki: Critical every hit is one.
+- **An ailment** on an enemy with a neutral affinity: with an `ailment_chance` of 0 it never came in 7 tries, with 255 in all 7.
+- Poison and what other ailments take is not a hit; for that use `SetHPMP` in a [moment](#the-moments-of-a-battle).
+
+### Losing a turn
+
+Somebody who is asleep when their turn comes is passed over, the player's own fighters without their menu. To make somebody lose exactly one turn, put them to sleep when it begins and wake them when it ends:
+
+```lua
+local party, skipped
+smtvv.battle.start.on(function()
+    local battle = unreal.object.get(unreal.gameplay_statics.GetGameInstance(), "m_BattleMain")
+    party = unreal.object.get(battle, "BattlePartySystem")
+    skipped = nil
+end)
+
+smtvv.battle.unit_turn.on("pre", function(turn)
+    if turn.unit.ailments.sleep or not loses_turn(turn.unit) then return end    -- Your rule.
+    skipped = turn.unit.place
+    unreal.object.call(party, "SetBadStatusOne", skipped, "E_BAD_STATUS_SLEEP", true)
+end)
+smtvv.battle.unit_turn.on("post", function()
+    if skipped then unreal.object.call(party, "SetBadStatusOne", skipped, "E_BAD_STATUS_SLEEP", false) end
+    skipped = nil
+end)
+```
+
+### An affinity during a battle
+
+**Checked in the game**, on Windows and on the Switch. `smtvv.unit { unit = enemy, set = { affinities = { electric = 0 } }, lasts = "turn" }` makes an enemy block electricity until the turn is over. The same Zio against one that is weak to it: 508 as it is; 0 at 0 (blocked); at 999 it came back and did 356 to the one who cast it; at 1000 it healed 416; with `E_BTL_CNT_KANTUU` the attacker did 430 through the block.
+
+- **A hit goes by two things**: the number, and a mark for "blocks", "repels" or "drains" beside it (`m_PassiveBlock` and its two neighbours of [`BtlParty`](../structs.md#btlparty)). `smtvv.unit` sets both. The game's `DebugSetAishou(place, element, percent)` sets only the number, and 0, 999 and 1000 do nothing without the mark.
+- What the player is shown follows.
+- A blocked hit has the damage 0, one that missed -1.
+
+### How long a raised value lasts
+
+**Checked in the game.** Beside each raised or lowered value stands how many turns it has left: `E_BTL_CNT_BATK` and `E_BTL_CNT_BATK_COUNT`, and so for `MATK`, `ESC`, `DEF` and `HIT`. A skill sets it to 3. `UpdateAid` takes one away at the end of a turn, and whoever has none left loses the value. So a value set alone is gone after the turn.
+
 ## The level of an enemy
 
 **Checked in the game**: 19 of 19 kinds, HP, MP and all five stats.
@@ -295,19 +461,56 @@ HP, stats, experience and Macca then keep their share of what a level is worth: 
 
 Every enemy has an AI number (`ai` in table `enemy` of [`nkm_base`](../../assets/demons/NKMBaseTable.md)). For AI 55 the Blueprint `BtlAI_e055` decides, for AI 17 `BtlAI_e017`, and so on. 474 kinds of common demons share AI 55; most others belong to one boss. Each time the enemy's turn comes, the game calls the Blueprint's `Seq_Nomal` (the makers' spelling), which looks at the battle and then gives an order through `BattleMain`'s `BattleAICommand`.
 
-The last order counts. So a mod lets the game decide, then gives its own:
+### An AI of your own
+
+A mod lets the game decide and then says what it wants different, at [`smtvv.battle.enemy_ai`](../../REFERENCE.md#what-an-enemy-does). Common demons cast Maziodyne:
 
 ```lua
--- Common demons cast Maziodyne.
-local call = unreal.object.call
-unreal.class("/Game/Blueprints/Battle/Logic/AI/Enemy/BtlAI_e055.BtlAI_e055_C").Seq_Nomal.on("post", function(ai)
-  local orders = call(ai.self, "GetBPIAICommand")
-  call(orders, "BI_ActSkill", 41)   -- the skill's number
-  call(orders, "BI_TarAI")          -- the game picks the target
+smtvv.battle.enemy_ai.on(function(ai) ai.skill = 41 end)
+```
+
+A boss with three phases. It strikes everybody; at 70 % of its HP it calls two others, once, and then goes for whoever its skill hurts most; at 40 % it lets one action pass and finishes the wounded:
+
+```lua
+local memory = {}
+smtvv.battle.start.on(function() memory = {} end)
+
+smtvv.battle.enemy_ai.on(function(ai)
+    if ai.unit.demon ~= 118 then return end             -- The others think as before.
+    local share = ai.unit.hp / ai.unit.max_hp
+    if share > 0.7 then
+        ai.skill = 41                                   -- Maziodyne
+    elseif share > 0.4 then
+        if not memory.called then
+            memory.called = true
+            ai.summon = { 31, 59 }
+        else
+            ai.skill = 222                              -- Raging Hellfire, another demon's own skill.
+            ai.targets = "E_BTL_AI_TAR_WEAK"
+        end
+    elseif not memory.waited then
+        memory.waited = true
+        ai.command = "E_BTL_COMM_WAIT"
+    elseif math.random() < 0.8 then                     -- Else what the game decided.
+        ai.skill = 845                                  -- Formless Arrows
+        ai.targets = { aim = "E_BTL_AI_TAR_HPRATE", value = 50 }
+    end
 end)
 ```
 
-The enemy does not need to know the skill. Do not order a boss's own skills from another demon: a battle hung in our tests.
+What an AI often asks, and where it is here:
+
+| Question | |
+| --- | --- |
+| Its HP, its first action, an ailment it has | `ai.unit.hp / ai.unit.max_hp`, `ai.unit.actions == 0`, `ai.unit.ailments.poison` |
+| How many icons and enemies are left, which turn it is | `ai.icons.solid`, `ai.units`, `ai.turn` |
+| Somebody of the party has an ailment, or a shield against it | `ai.units`, each with `side`, `ailments`, `affinities` |
+| What it is about to do | `ai.command`, `ai.skill`, `ai.targets` |
+| What was used in this battle | Note it in `smtvv.battle.action.on("post", fn)`: `memory[action.skill] = action.turn` |
+
+Which skills a common demon draws from is data: `skills` in table `enemy`. No script is needed for that.
+
+### The game's own words
 
 Some orders and questions of `BattleAICommand` (it has about 170):
 
@@ -354,4 +557,4 @@ For line 3 at most one icon may be left. The chance goes by the icons its side h
 
 - Recovery passives: read in the code, not compared.
 - What the mood of a demon at the start of a battle depends on beyond the moon.
-- The formulas for damage, hitting and critical hits cannot be changed by a mod yet, apart from their data. If you need one, ask for it: the places in the code are known.
+- The formulas for damage, hitting and critical hits stay the game's. What goes into them and what comes out can be changed: [the numbers of a hit](#the-numbers-of-a-hit).

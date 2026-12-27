@@ -26,6 +26,8 @@ public:
 
     bool redefine(json_mods::Mod files);
 
+    bool outdated() { return !files_.scripts.empty() && lua_.outdated(); }
+
     void poll();
     void stop() { session_.stop(); }
     ClientSession& session() { return session_; }
@@ -35,12 +37,12 @@ public:
 private:
     struct Defined {
         IF_Request request{};
-        std::vector<json_mods::Definition> definitions;
+        std::vector<std::string> sources;
         sdk::DefinitionLog log;
     };
     bool begin();
 
-    std::string define(const std::vector<json_mods::Definition>& definitions);
+    std::string define(std::vector<json_mods::Definition> definitions);
     void observe();
     void report(Defined&);
     void release(Defined&);

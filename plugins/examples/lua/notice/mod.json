@@ -1,0 +1,6 @@
+{
+  "id": "mugenrei.notice",
+  "name": "A line of text on the map, for other mods (Lua)",
+  "version": "1.0",
+  "priority": 100
+}

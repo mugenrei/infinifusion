@@ -14,7 +14,18 @@ public:
     void admit() noexcept;
     bool ready() const noexcept;
 
+    void begin(std::string_view service, std::string_view asset) { host_.executor_readmit(service, asset); }
+
+    bool refuse(std::string_view service, std::string_view asset, std::span<const core::Refusal> refused) {
+        return host_.executor_refuse(service, asset, refused);
+    }
+
     std::vector<core::TbcrPatchProvider::Definition> tbcr_definitions(std::string_view asset);
+
+    std::string change_record(const core::TbcrPatchProvider::Definition& definition, uint32_t record,
+                              std::span<uint8_t> bytes) {
+        return host_.change_record(definition, record, bytes);
+    }
     std::vector<core::TablePatchProvider::Definition> table_definitions(std::string_view asset);
     std::vector<core::TablePatchProvider::Definition> message_definitions(std::string_view asset);
 

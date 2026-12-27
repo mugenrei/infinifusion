@@ -1,49 +1,22 @@
 # Cameras
 
-Five [data tables](../concepts/data-tables.md) decide where the camera stands. One is for walking around, four are for the
-screens that show a demon.
+Four [data tables](../concepts/data-tables.md) decide where the camera stands on the screens that show a demon. The one for walking
+around is a binary table with a page of its own.
 
 | You look at | Table |
 | --- | --- |
-| The field, while you walk | [PlayerCameraInitParamTbl](#playercamerainitparamtbl) |
+| The map, while you walk | [CameraSettingsTable](map/CameraSettingsTable.md) |
 | The status screen in the camp menu | [StatusCameraSetUpTable](#statuscamerasetuptable) |
 | The status screen in battle | [StatusBattleCameraSetUpTable](#statusbattlecamerasetuptable) |
 | The party screen | [PartyStatusCameraOffsetTable](#partystatuscameraoffsettable) |
 | A demon you talk to | [TalkCameraOffsetTable](#talkcameraoffsettable) |
 
-To find good numbers, change one, save, close the screen and open it again. For a new demon, copy the row of one that is
-about as big, and start from there.
+To find good numbers, change one, save, close the screen and open it again. A [new demon](../cases/new-demon.md) starts with the
+rows of the demon it is made from; what you change goes into its `tables`.
 
-## PlayerCameraInitParamTbl
-
-The camera behind the Nahobino.
-
-Asset: `/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl`
-
-The table has two rows, `NewRow` and `NewRow_`. I haven't worked out when the game reads which, so I change both.
-
-| Field | What it is | `NewRow` | `NewRow_` |
-| --- | --- | --- | --- |
-| `Camera_Length` | Distance in the field | 600 | 450 |
-| `Camera_FOV` | Field of view in the field | 60 | 65 |
-| `Root_Height` | Height of the point it turns around | 65 | 90 |
-| `Tokyo_CameraLength`, `Tokyo_FOV`, `Tokyo_Root_Height` | The same in Tokyo | 300, 70, 35 | 450, 50, 90 |
-| `Dungeon_CameraLength`, `Dungeon_FOV`, `Dungeon_RootHeight` | The same in dungeons | 600, 60, 65 | 1000, 50, 450 |
-
-What they are is what their names say; I have not measured each one. There are more fields for dashing (`Dush_...`), attacking and sliding.
-FModel shows them all.
-
-A wider view, further back:
-
-```json
-{ "unreal.data_table": [
-    { "asset": "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl",
-      "row": "NewRow", "expect": { "Camera_FOV": 60 },
-      "set": { "Camera_FOV": 80, "Camera_Length": 700 } },
-    { "asset": "/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl",
-      "row": "NewRow_", "expect": { "Camera_FOV": 65 },
-      "set": { "Camera_FOV": 85, "Camera_Length": 550 } } ] }
-```
+> [!WARNING]
+> There is also `/Game/Blueprints/Character/Base/PlayerCameraInitParamTbl`, with fields such as `Camera_FOV`. This page used to
+> tell you to change it. That does nothing: only the game's debug menu reads it. I'm sorry if you lost an evening to it.
 
 ## StatusCameraSetUpTable
 
@@ -57,7 +30,7 @@ Rows: the demon's Blueprint class, `Dev225_C`. 335 of them.
 | `DevilID` | The demon's ID |
 | `pos` | Where the camera is: `X`, `Y`, `Z`. A bigger `Y` is further away |
 | `rot` | Where it looks: `Pitch`, `Yaw`, `Roll` |
-| `spot_intensity` | How bright the spotlight is. 5 for Pixie, 15 for Parvati |
+| `spot_intensity` | How bright the spotlight should be. 5 for Pixie, 15 for Parvati. I put 200 where 20 was and saw no difference |
 | `spot_color` | Its color: `R`, `G`, `B`, `A`, each from 0 to 1 |
 
 My Mash mod moves the camera back, because Mash is taller than Neko Shogun:

@@ -135,8 +135,10 @@ void quoted_literal(std::string_view text) {
 }
 
 void literal(std::string_view text, bool native_struct) {
-    if (text.empty() || (!native_struct && text.front() == '('))
-        invalid("this takes one value, not a list or named fields");
+    if (text.empty())
+        invalid("a value is missing");
+    if (!native_struct && text.front() == '(')
+        invalid("this takes one value, not a list or named fields: " + std::string(text.substr(0, 80)));
     if (text.front() == '"')
         return quoted_literal(text);
 
@@ -176,7 +178,12 @@ public:
     }
 
 private:
-    ImportSchema schema(std::uintptr_t property) {
+
+    const ImportSchema& schema(std::uintptr_t property) {
+        const auto known = schemas_.find(property);
+        return known != schemas_.end() ? known->second : schemas_.emplace(property, described(property)).first->second;
+    }
+    ImportSchema described(std::uintptr_t property) {
         if (!property)
             invalid("property import requires a valid property token");
         auto result = callbacks_.describe(property);
@@ -204,7 +211,7 @@ private:
 
     std::vector<std::string> property_values(std::uintptr_t property, std::string_view text,
                                              std::size_t depth, std::string_view current = {}) {
-        auto type = schema(property);
+        const auto& type = schema(property);
         if (type.fixed_count == 1)
             return {element(property, type, text, depth, current)};
         auto entries = split(tuple(text), ',');
@@ -276,10 +283,13 @@ private:
                     invalid("property import has an invalid element index");
                 name = trim(name.substr(0, open));
             }
-            auto member = callbacks_.member(property, name);
+            const auto known = members_.find({property, name});
+            const auto& member = known != members_.end()
+                                     ? known->second
+                                     : members_.emplace(std::pair{property, name}, callbacks_.member(property, name)).first->second;
             if (!member.field)
                 throw std::invalid_argument("struct field '" + std::string(name) + "' was not found");
-            const auto type = schema(member.field);
+            const auto& type = schema(member.field);
             if (index && (type.fixed_count == 1 || *index >= type.fixed_count))
                 invalid("property import struct field has no such element");
             const auto start = index.value_or(0);
@@ -381,6 +391,8 @@ private:
     }
 
     const ImportCallbacks& callbacks_;
+    std::map<std::uintptr_t, ImportSchema> schemas_;
+    std::map<std::pair<std::uintptr_t, std::string_view>, ImportMember> members_;
 };
 }
 

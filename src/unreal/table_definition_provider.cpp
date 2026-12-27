@@ -85,6 +85,7 @@ struct TableDefinitions::Impl {
     ManagedValueBridge values;
     std::set<void*> active;
     Quarantine quarantine;
+    std::vector<ObjectIdentity> unfinished;
     std::uint64_t applications{};
 
     Impl(ReflectionBindings& reflection, ValueOperations& operations, EngineAllocator& allocator,
@@ -100,9 +101,9 @@ struct TableDefinitions::Impl {
         std::int32_t row_size{};
         bool operator==(const Source&) const = default;
     };
-    Source read_source(void* table) {
+    Source read_source(void* table, AssetState state) {
         const auto& layout = bindings.reflection_layout();
-        const auto identity = identify(bindings, table, AssetState::Loading);
+        const auto identity = identify(bindings, table, state);
         if (!identity)
             throw std::runtime_error("the table cannot be changed: " + identity.error().message);
         const auto structure =
@@ -189,31 +190,40 @@ struct TableDefinitions::Impl {
         }
     }
 
-    void apply(void* object) {
+    void apply(void* object, AssetState state) {
         if (!publication.ready() || !is_asset_class(bindings, object, "/Script/Engine.DataTable"))
             return;
         const auto asset = object_path(bindings, object);
         if (asset.empty())
             return;
-        const auto definitions = publication.table_definitions(asset);
-        if (definitions.empty())
+        publication.begin(service, asset);
+        auto asked = publication.table_definitions(asset);
+        if (asked.empty())
             return;
-
+        ++applications;
         const auto started = std::chrono::steady_clock::now();
+        for (std::vector<core::Refusal> refused; !publish(object, asset, state, started, asked, refused);)
+            asked = publication.table_definitions(asset);
+    }
+
+    bool publish(void* object, const std::string& asset, AssetState state,
+                 std::chrono::steady_clock::time_point started, const std::vector<Definition>& asked,
+                 std::vector<core::Refusal>& refused) {
+        const auto before = refused.size();
         IF_TableState outcome{};
-        outcome.application = ++applications;
+        outcome.application = applications;
         bool changed{};
         std::optional<ObjectIdentity> identity;
         const auto unknown_before = values.unknown_events();
         try {
-            const auto source = read_source(object);
+            const auto source = read_source(object, state);
             identity = source.table;
             if (quarantine.holds(source.table)) {
                 outcome.state = IF_TABLE_OUTCOME_UNKNOWN;
                 outcome.error = IF_WRITE_FAILED;
                 publication.table_observed(service, asset, outcome,
                                            "an earlier change of it failed halfway; it is not touched again");
-                return;
+                return true;
             }
             auto* const structure = source.structure.object;
             const auto row_path = object_path(bindings, structure);
@@ -238,46 +248,113 @@ struct TableDefinitions::Impl {
             std::vector<Prepared> prepared;
             std::unordered_set<Name, NameHash> taken;
 
-            std::vector<core::Refusal> refused;
+            std::unordered_map<std::string, std::string> further;
+
+            auto told = before;
+            const auto others = [&] {
+
+                for (auto at = told; at < refused.size(); ++at)
+                    if (const auto of = further.find(refused[at].row); of != further.end())
+                        refused[at].row = of->second;
+                const auto now = std::span(refused).subspan(told);
+                told = refused.size();
+                return publication.refuse(service, asset, now);
+            };
             std::string added;
 
-            for (const auto& definition : definitions) {
-                const auto refuse_row = [&](const std::string& reason) {
-                    refused.push_back({definition.row, {}, "row " + definition.row + " refused: " + reason});
+            std::vector<Definition> definitions;
+            for (const auto& definition : asked) {
+                const bool there = definition.if_new && live(rows, values.make_name(definition.row));
+                if (definition.operation != "clone" || there) {
+                    definitions.push_back(definition);
+                    if (there)
+                        definitions.back().starts("upsert");
+                    continue;
+                }
+                const auto refuse = [&](const std::string& reason) {
+                    definition.refuse(
+                        "row", reason,
+                        [&](const auto& part) { return part.starts() ? reason : std::string{}; }, refused);
                 };
+                std::vector<std::string> found;
+                const auto unknown_before_row = values.unknown_events();
+                try {
+                    for (const auto& name :
+                         values.rows_holding(structure, slots, rows, definition.from_fields, object))
+                        found.push_back(bindings.name(name));
+                } catch (const NotLoaded&) {
+                    throw;
+                } catch (const std::exception& error) {
+                    if (values.unknown_events() != unknown_before_row)
+                        throw;
+                    refuse(error.what());
+                    continue;
+                }
+                const auto copies = definition.copies(found, [&](const std::string& name) {
+                    return live(rows, values.make_name(name)) ||
+                           std::ranges::any_of(asked, [&](const auto& other) {
+                               return core::name_key(other.row) == core::name_key(name);
+                           });
+                });
+                for (const auto& copy : copies)
+                    if (&copy != &copies.front())
+                        further.emplace(copy.row, definition.row);
+                definitions.insert(definitions.end(), copies.begin(), copies.end());
+                if (!copies.empty())
+                    continue;
+                std::string held;
+                for (const auto& [field, text] : definition.from_fields)
+                    held += (held.empty() ? "" : ", ") + field + " " + text;
+                if (definition.missing != core::TablePatchProvider::Missing::LeftOut)
+                    refuse("from: no row of the table holds " + held);
+                else if (auto rest = definition.without_source();
+                         rest && live(rows, values.make_name(definition.row)))
+                    definitions.push_back(std::move(*rest));
+            }
+
+            std::optional<Prepared> ready;
+            std::uint32_t imported{};
+            const auto make = [&](const Definition& definition) -> std::string {
+                ready.reset();
+                imported = 0;
                 if (const auto guard =
                         std::find_if(definition.guards.begin(), definition.guards.end(),
                                      [&](const auto& given) { return !PathEqual{}(given, row_path); });
-                    guard != definition.guards.end()) {
-                    refuse_row("row_struct is " + *guard + ", but the table's is " + row_path);
-                    continue;
-                }
+                    guard != definition.guards.end())
+                    return "row_struct is " + *guard + ", but the table's is " + row_path;
                 const auto key = values.make_name(definition.row);
-                if (!taken.insert(key).second) {
-                    refuse_row("another definition names the same row, spelled differently");
-                    continue;
-                }
                 auto* const existing = remember(key);
+                if (!existing)
+                    if (auto why = definition.unmade(std::span(refused).first(before)); !why.empty())
+                        return why;
                 const void* from = existing;
                 const bool remove = definition.operation == "remove";
-                if (definition.operation.starts_with("clone:")) {
+                if (definition.operation.starts_with("line:")) {
+                    const auto place = std::stoull(definition.operation.substr(5));
+                    if (place >= slots.size() || slots[place] == Name{})
+                        return "the table has no row at place " + std::to_string(place);
+                    from = remember(slots[place]);
+                } else if (definition.operation.starts_with("clone:")) {
                     const auto name = definition.operation.substr(6);
                     from = remember(values.make_name(name));
-                    if (!from) {
-                        refuse_row("from names " + name + ", which the table does not have");
-                        continue;
-                    }
+                    if (!from && definition.missing == core::TablePatchProvider::Missing::LeftOut)
+                        return {};
+                    if (!from && definition.missing == core::TablePatchProvider::Missing::New)
+                        from = existing;
+                    else if (!from)
+                        return "from names " + name + ", which the table does not have";
                 }
 
                 const auto unknown_before_row = values.unknown_events();
+                const auto holds = [&](const Definition& part) {
+                    return part.expected_fields.empty() ||
+                           (existing &&
+                            values.matches_expected(structure, existing, part.expected_fields, object));
+                };
                 try {
-                    if (!definition.expected_fields.empty() &&
-                        (!existing ||
-                         !values.matches_expected(structure, existing, definition.expected_fields, object))) {
-                        refuse_row(existing ? "the loaded row does not hold the expected values"
-                                            : "the row is missing, so its expected values fail");
-                        continue;
-                    }
+                    if (!holds(definition) || !std::ranges::all_of(definition.parts, holds))
+                        return existing ? "the loaded row does not hold the expected values"
+                                        : "the row is missing, so its expected values fail";
                     Prepared row{&definition, key, existing != nullptr, {}};
                     if (!definition.place.empty()) {
                         const auto colon = definition.place.find(':');
@@ -286,17 +363,45 @@ struct TableDefinitions::Impl {
                     }
                     if (!remove) {
                         row.value = values.scratch(structure, from);
-                        outcome.imported_fields +=
-                            import_fields(bindings, values, publication, definition, structure,
-                                          source.row_size, row.value.data(), object);
+                        imported = import_fields(bindings, values, publication, definition, structure,
+                                                 source.row_size, row.value.data(), object);
                     }
-                    prepared.push_back(std::move(row));
+                    ready = std::move(row);
+                    return {};
+                } catch (const NotLoaded& missing) {
+                    throw NotLoaded("row " + definition.row + ": " + missing.what());
                 } catch (const std::exception& error) {
                     if (values.unknown_events() != unknown_before_row)
                         throw;
-                    refuse_row(error.what());
+                    return error.what();
                 }
-            }
+            };
+            const auto prepare = [&](Definition& definition) {
+                auto why = make(definition);
+                if (why.empty() && !ready)
+                    if (auto rest = definition.without_source();
+                        rest && live(rows, values.make_name(definition.row))) {
+                        definition = std::move(*rest);
+                        why = make(definition);
+                    }
+                if (!why.empty())
+                    definition.refuse("row", why, make, refused);
+                else if (ready) {
+                    prepared.push_back(std::move(*ready));
+                    outcome.imported_fields += imported;
+                }
+            };
+            for (auto& definition : definitions)
+                if (taken.insert(values.make_name(definition.row)).second)
+                    prepare(definition);
+                else
+                    refused.push_back(
+                        {definition.row,
+                         {},
+                         "row " + definition.row +
+                             " refused: another definition names the same row, spelled differently"});
+            if (others())
+                return false;
 
             const auto has = [&](auto&& what) {
                 return std::any_of(prepared.begin(), prepared.end(), what);
@@ -313,7 +418,24 @@ struct TableDefinitions::Impl {
                 if (std::find(slots.begin(), slots.end(), Name{}) != slots.end())
                     throw std::runtime_error(
                         "the table has empty places, so its rows cannot be put in order");
+                const auto known = refused.size();
                 order = arrange(slots, prepared, refused);
+
+                std::vector<core::Refusal> misplaced(refused.begin() + static_cast<std::ptrdiff_t>(known),
+                                                     refused.end());
+                refused.resize(known);
+                for (const auto& refusal : misplaced) {
+                    const auto of = std::ranges::find(definitions, refusal.row, &Definition::row);
+                    const auto reason = refusal.text.substr(refusal.row.size() + 14);
+                    of->refuse(
+                        "row", reason,
+                        [&](const auto& part) {
+                            return part.place.empty() && part.needs.empty() ? std::string{} : reason;
+                        },
+                        refused);
+                }
+                if (others())
+                    return false;
                 kept = static_cast<std::size_t>(
                     std::mismatch(slots.begin(), slots.end(), order.begin(), order.end()).first -
                     slots.begin());
@@ -321,7 +443,7 @@ struct TableDefinitions::Impl {
             for (auto at = kept; at < slots.size(); ++at)
                 remember(slots[at]);
 
-            if (read_source(object) != source)
+            if (read_source(object, state) != source)
                 throw std::runtime_error("the table changed while its rows were made");
             const auto now = read_rows(object);
             for (const auto& [key, original] : originals)
@@ -339,7 +461,10 @@ struct TableDefinitions::Impl {
                 if (moved.contains(row.key) || (!row.existed && (ordered || !present(row))))
                     continue;
                 changed = true;
-                if (present(row))
+                if (present(row) && row.existed &&
+                    state != AssetState::Loading)
+                    values.copy(structure, originals.at(row.key).row, row.value.data());
+                else if (present(row))
                     values.add_row(object, row.key, row.value);
                 else
                     values.remove_row(object, row.key);
@@ -394,6 +519,11 @@ struct TableDefinitions::Impl {
                                            (refused.size() == 1 ? " row" : " rows") +
                                            " refused; elapsed_us=" + std::to_string(took.count()),
                                        refused);
+        } catch (const NotLoaded& missing) {
+            unfinished.push_back(*identity);
+            outcome.state = IF_TABLE_WAITING;
+            publication.table_observed(service, asset, outcome,
+                                       std::string("its rows go in with the next frame: ") + missing.what());
         } catch (const std::exception& error) {
             const bool unknown = changed || values.unknown_events() != unknown_before;
             if (unknown && identity)
@@ -402,6 +532,7 @@ struct TableDefinitions::Impl {
             outcome.error = unknown ? IF_WRITE_FAILED : IF_INVALID_ARGUMENT;
             publication.table_observed(service, asset, outcome, error.what());
         }
+        return true;
     }
 };
 
@@ -416,13 +547,36 @@ void TableDefinitions::observe(void* object) noexcept {
         return;
     try {
         if (const InUse use(impl_->active, object); use)
-            impl_->apply(object);
+            impl_->apply(object, AssetState::Loading);
     } catch (const std::exception& error) {
         impl_->publication.log("WARN",
                                std::string("A table's definitions could not be used: ") + error.what());
     } catch (...) {
         impl_->publication.log("WARN", "A table's definitions could not be used: a fault in the engine");
     }
+}
+
+void TableDefinitions::observe_waiting() noexcept {
+    if (impl_->unfinished.empty() || !impl_->bindings.on_game_thread())
+        return;
+    for (const auto& before : std::exchange(impl_->unfinished, {}))
+        try {
+
+            const auto registry = impl_->bindings.registry();
+            const auto slot = registry ? impl_->bindings.slot(*registry, before.index) : std::nullopt;
+            if (!slot || slot->object != before.object)
+                continue;
+            const auto now = identify(impl_->bindings, before.object, AssetState::Used);
+            if (!now || now->klass != before.klass || now->outer != before.outer || now->name != before.name)
+                continue;
+            if (const InUse use(impl_->active, before.object); use)
+                impl_->apply(before.object, AssetState::Used);
+        } catch (const std::exception& error) {
+            impl_->publication.log("WARN",
+                                   std::string("A table's definitions could not be used: ") + error.what());
+        } catch (...) {
+            impl_->publication.log("WARN", "A table's definitions could not be used: a fault in the engine");
+        }
 }
 
 }

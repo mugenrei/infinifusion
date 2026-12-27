@@ -41,13 +41,58 @@ void* executable_copy(std::span<const std::uint8_t> code, void* where = nullptr)
     return memory;
 }
 
-void* make_relay(const std::uint8_t* entry, const void* wrapper) noexcept {
-    std::array<std::uint8_t, far_jump> code{};
-    emit_far_jump(code.data(), wrapper);
+constexpr DWORD ending_ms = 100;
+bool ended(HANDLE thread) noexcept {
+    return WaitForSingleObject(thread, ending_ms) == WAIT_OBJECT_0;
+}
+
+template <class Each> bool list_threads(Each each) {
+    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return false;
+    THREADENTRY32 entry{.dwSize = sizeof(entry)};
+    auto more = Thread32First(snapshot, &entry);
+    for (; more; more = Thread32Next(snapshot, &entry))
+        if (entry.th32OwnerProcessID == GetCurrentProcessId())
+            each(entry.th32ThreadID);
+    const auto error = GetLastError();
+    CloseHandle(snapshot);
+    SetLastError(error);
+    return error == ERROR_NO_MORE_FILES;
+}
+bool ours(DWORD id) {
+    bool found{};
+    return !list_threads([&](DWORD listed) { found |= listed == id; }) || found;
+}
+
+HANDLE open_thread(DWORD id) {
+    for (DWORD waited = 0;; ++waited) {
+        if (const auto handle = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                               THREAD_QUERY_INFORMATION | SYNCHRONIZE,
+                                           FALSE, id)) {
+            if (GetProcessIdOfThread(handle) == GetCurrentProcessId())
+                return handle;
+            CloseHandle(handle);
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return nullptr;
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED)
+            return nullptr;
+        const bool gone = !ours(id);
+        SetLastError(gone ? ERROR_INVALID_PARAMETER : ERROR_ACCESS_DENIED);
+        if (gone || waited == ending_ms)
+            return nullptr;
+        Sleep(1);
+    }
+}
+}
+
+void* near_code(const std::uint8_t* place,
+                const std::function<std::vector<std::uint8_t>(std::uint64_t at)>& code) {
     SYSTEM_INFO system{};
     GetSystemInfo(&system);
     const auto step = static_cast<std::int64_t>(system.dwAllocationGranularity);
-    const auto next = reinterpret_cast<std::int64_t>(entry + near_jump);
+    const auto next = reinterpret_cast<std::int64_t>(place + near_jump);
     const auto start = next - next % step;
 
     for (std::int64_t distance = step; distance <= std::numeric_limits<std::int32_t>::max(); distance += step)
@@ -58,26 +103,11 @@ void* make_relay(const std::uint8_t* entry, const void* wrapper) noexcept {
                 displacement <= std::numeric_limits<std::int32_t>::max() &&
                 VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region)) &&
                 region.State == MEM_FREE)
-                if (auto* memory = executable_copy(code, reinterpret_cast<void*>(at)))
+                if (auto* memory =
+                        executable_copy(code(static_cast<std::uint64_t>(at)), reinterpret_cast<void*>(at)))
                     return memory;
         }
     return nullptr;
-}
-
-constexpr DWORD ending_ms = 100;
-bool ended(HANDLE thread) noexcept {
-    return WaitForSingleObject(thread, ending_ms) == WAIT_OBJECT_0;
-}
-
-HANDLE open_thread(DWORD id) noexcept {
-    for (DWORD waited = 0;; ++waited) {
-        const auto handle = OpenThread(
-            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | SYNCHRONIZE, FALSE, id);
-        if (handle || GetLastError() != ERROR_ACCESS_DENIED || waited == ending_ms)
-            return handle;
-        Sleep(1);
-    }
-}
 }
 
 class EntryHooks::Stopped {
@@ -120,23 +150,16 @@ public:
 };
 
 EntryHooks::EntryHooks(std::uint8_t* image) : image_(image) {
-    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) {
-        unlisted_ = {"thread list", GetLastError()};
-        return;
-    }
-    THREADENTRY32 entry{.dwSize = sizeof(entry)};
-    for (auto more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
-        if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId())
-            continue;
-        if (const auto handle = open_thread(entry.th32ThreadID))
-            threads_.push_back({handle, entry.th32ThreadID});
+    const bool listed = list_threads([&](DWORD id) {
+        if (id == GetCurrentThreadId())
+            return;
+        if (const auto handle = open_thread(id))
+            threads_.push_back({handle, id});
         else if (GetLastError() != ERROR_INVALID_PARAMETER)
-            unlisted_ = {"thread open", GetLastError(), entry.th32ThreadID};
-    }
-    if (GetLastError() != ERROR_NO_MORE_FILES)
+            unlisted_ = {"thread open", GetLastError(), id};
+    });
+    if (!listed)
         unlisted_ = {"thread list", GetLastError()};
-    CloseHandle(snapshot);
 }
 
 EntryHooks::~EntryHooks() {
@@ -177,7 +200,14 @@ bool EntryHooks::redirect(const char* label, const build::EntryCode& code, void*
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                             static_cast<LPCWSTR>(wrapper), &pinned))
         return refuse({"module pin", GetLastError()});
-    auto* const relay = original ? make_relay(entry, wrapper) : nullptr;
+
+    auto* const relay = original ? near_code(entry,
+                                             [&](std::uint64_t) {
+                                                 std::vector<std::uint8_t> jump(far_jump);
+                                                 emit_far_jump(jump.data(), wrapper);
+                                                 return jump;
+                                             })
+                                 : nullptr;
     if (!relay)
         return refuse({"no memory for the jump", GetLastError()});
     std::array<std::uint8_t, longest_prologue> patch{};

@@ -63,7 +63,10 @@ add_library(services STATIC
     ${ROOT}/src/formats/tbcr.cpp
     ${ROOT}/src/formats/tbcr_schema.cpp
     ${ROOT}/src/formats/text_languages.cpp
+    ${ROOT}/src/game/battle.cpp
     ${ROOT}/src/game/constants.cpp
+    ${ROOT}/src/game/demon_pairs.cpp
+    ${ROOT}/src/game/save_part.cpp
     ${ROOT}/src/game/unit.cpp
     ${ROOT}/src/game/unit_cap.cpp
     ${ROOT}/src/host/api_host.cpp
@@ -72,7 +75,10 @@ add_library(services STATIC
     ${ROOT}/src/host/definitions.cpp
     ${ROOT}/src/host/event_script.cpp
     ${ROOT}/src/host/mod_client.cpp
+    ${ROOT}/src/host/mod_functions.cpp
     ${ROOT}/src/host/mods.cpp
+    ${ROOT}/src/host/save_data.cpp
+    ${ROOT}/src/host/settings.cpp
     ${ROOT}/src/host/tbcr_service.cpp
     ${ROOT}/src/host/values.cpp
     ${ROOT}/src/platform/memory.cpp
@@ -84,7 +90,7 @@ add_library(services STATIC
     ${ROOT}/src/runtime/shared/runtime.cpp
     ${ROOT}/src/runtime/switch/engine_allocator.cpp
     ${ROOT}/src/runtime/switch/function_dispatch.cpp
-    ${ROOT}/src/runtime/switch/object_serial.cpp
+    ${ROOT}/src/runtime/switch/object_operations.cpp
     ${ROOT}/src/runtime/switch/value_operations.cpp
     ${ROOT}/src/unreal/asset_publication.cpp
     ${ROOT}/src/unreal/capture_service.cpp
@@ -93,15 +99,16 @@ add_library(services STATIC
     ${ROOT}/src/unreal/engine_text.cpp
     ${ROOT}/src/unreal/function_hooks.cpp
     ${ROOT}/src/unreal/game_services.cpp
+    ${ROOT}/src/unreal/inherited_values.cpp
     ${ROOT}/src/unreal/managed_value_bridge.cpp
     ${ROOT}/src/unreal/materials.cpp
     ${ROOT}/src/unreal/message_definition_provider.cpp
     ${ROOT}/src/unreal/mmi_source_publisher.cpp
     ${ROOT}/src/unreal/object_discovery.cpp
     ${ROOT}/src/unreal/object_inspection.cpp
+    ${ROOT}/src/unreal/object_operations.cpp
     ${ROOT}/src/unreal/object_property_provider.cpp
     ${ROOT}/src/unreal/object_reflection.cpp
-    ${ROOT}/src/unreal/object_serial.cpp
     ${ROOT}/src/unreal/object_targets.cpp
     ${ROOT}/src/unreal/property_chain.cpp
     ${ROOT}/src/unreal/property_import.cpp
@@ -112,6 +119,7 @@ add_library(services STATIC
     ${ROOT}/src/unreal/sparse_containers.cpp
     ${ROOT}/src/unreal/table_definition_provider.cpp
     ${ROOT}/src/unreal/value_reader.cpp
+    ${ROOT}/src/unreal/widgets.cpp
 )
 target_link_libraries(services PUBLIC lua)
 # devkitA64's C limits.h leaves out LLONG_MAX in C++; Lua's headers need it.

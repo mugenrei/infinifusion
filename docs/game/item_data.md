@@ -321,7 +321,7 @@ smtvv.item_data.GetUseItemData(ID: integer) -> UseItemData
 **Gives** a table such as `{ m_HPRcvPercent = 35, m_BuyingPrice = 100, ... }`; an empty one for any other number
 
 > [!WARNING]
-> It is a copy. To change an item, change its record in `Item/ItemTable` with [`smtvv.tbcr`](../TBCR-SERVICES.md#tables-without-names).
+> It is a copy. To change an item, change its record in [`item`](../assets/items/ItemTable.md).
 
 In the game: `GetUseItemData(1)` gave `{m_AgiUp = 0, m_All = 0, m_BattleSortType = 0, m_BuyingPrice = 100, m_GetExp = 0, m_GodParameter = 0, …` on the map and in a battle
 

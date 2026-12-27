@@ -17,17 +17,18 @@ bool same_locator(const ResourceLocator& a, const ResourceLocator& b) {
     return a.provider == b.provider && a.target == b.target && a.row == b.row &&
            a.class_guard == b.class_guard;
 }
-bool same_assignment(const Assignment& a, const Assignment& b) {
-    return same_locator(a.locator, b.locator) && a.path.segments == b.path.segments && a.value == b.value &&
-           a.expected_original == b.expected_original && a.drift_policy == b.drift_policy &&
-           a.restore_policy == b.restore_policy;
-}
 
 bool same_content(const PatchSet& a, const PatchSet& b) {
     return a.id == b.id && a.order == b.order &&
            std::equal(a.assignments.begin(), a.assignments.end(), b.assignments.begin(), b.assignments.end(),
                       same_assignment);
 }
+}
+
+bool same_assignment(const Assignment& a, const Assignment& b) {
+    return same_locator(a.locator, b.locator) && a.path == b.path && a.value == b.value &&
+           a.expected_original == b.expected_original && a.drift_policy == b.drift_policy &&
+           a.restore_policy == b.restore_policy && a.lasts == b.lasts;
 }
 
 std::string_view to_string(OperationState state) noexcept {
@@ -91,14 +92,21 @@ Error valid_encoding(const Region& region, const EncodedValue& value) {
 bool Engine::Impl::Storage::failed() const {
     return (whole && (!whole->quarantine.ok() || whole->uncertain)) ||
            std::any_of(bytes.begin(), bytes.end(),
-                       [](const auto& item) { return !item.second.quarantine.ok(); });
+                       [](const auto& item) { return !item.second.quarantine().ok(); });
 }
-Engine::Impl::Storage& Engine::Impl::storage(Service& service, const Region& region) {
-    const auto [found, added] = service.storages.try_emplace(StorageKey{region.identity, region.storage_key});
+Engine::Impl::Storage& Engine::Impl::storage(Service& service, const Claim& region) {
+    const auto [found, added] = service.storages.try_emplace(StorageKey{region});
     auto& storage = found->second;
     if (added) {
         storage.service = &service;
         storage.key = &found->first;
+        if (!region->inside.empty()) {
+            Region outer;
+            outer.identity = region->identity;
+            outer.storage_key = region->inside;
+            storage.outer = &this->storage(service, Claim(std::move(outer)));
+            storage.outer->entries.insert(&storage);
+        }
     }
     return storage;
 }
@@ -124,7 +132,7 @@ Error Engine::Impl::valid_assignments(const std::vector<Assignment>& assignments
             return make_error(ErrorCode::ProviderUnknown, "Provider is not registered");
         if (assignment.locator.target.empty())
             return make_error(ErrorCode::InvalidArgument, "Resource target needs an ID");
-        if (auto error = valid_path(assignment.path); !error.ok())
+        if (auto error = valid_path(assignment.path ? *assignment.path : PropertyPath{}); !error.ok())
             return error;
         if ((assignment.drift_policy != DriftPolicy::PreserveExternalChange &&
              assignment.drift_policy != DriftPolicy::PersistentOverlay) ||
@@ -149,6 +157,8 @@ void Engine::Impl::not_due(Service& service, const Operation& operation) {
 bool Engine::Impl::retries(const Operation& operation) {
     const auto& provider = *service(operation.assignment()).provider;
     const auto state = result(operation).state;
+    if (operation.binding().over)
+        return pending(state);
 
     const bool polled =
         !provider.change_driven() || (operation.assignment().drift_policy == DriftPolicy::PersistentOverlay &&
@@ -217,13 +227,16 @@ std::vector<Engine::Impl::Removal::Part> Engine::Impl::retire(Owner& owner, Set&
     summarize(status);
     std::vector<Removal::Part> parts;
     parts.reserve(set.bindings.size());
+    std::set<const Operations*> left;
     for (std::size_t index = 0; index < set.bindings.size(); ++index) {
         const Operation operation{&owner, &set, index};
         auto& service = this->service(operation.assignment());
         const auto target = service.targets.find(operation.assignment().locator.target);
-        target->second.erase(operation);
-        if (target->second.empty())
-            service.targets.erase(target);
+        if (target != service.targets.end() && left.insert(&target->second).second) {
+            target->second.erase(set);
+            if (target->second.empty())
+                service.targets.erase(target);
+        }
         not_due(service, operation);
         auto& binding = operation.binding();
         if (binding.storage)
@@ -235,23 +248,84 @@ std::vector<Engine::Impl::Removal::Part> Engine::Impl::retire(Owner& owner, Set&
     drop(set.request);
     return parts;
 }
-void Engine::Impl::rebind(const Operation& operation, Storage& storage, const Region& region) {
+void Engine::Impl::rebind(const Operation& operation, Storage& storage, Claim region) {
     auto& binding = operation.binding();
     if (binding.storage != &storage) {
         if (binding.storage)
             binding.storage->users.erase(operation);
         storage.users.insert(operation);
         binding.storage = &storage;
+        binding.passed = false;
     }
-    binding.region = region;
+    binding.region = std::move(region);
+}
+Result<std::vector<std::uint8_t>> Engine::Impl::read(Service& service, const Region& region) {
+    auto& provider = *service.provider;
+    if (provider.stores()) {
+        auto bytes = provider.read(region);
+        if (bytes && !region.whole_value && bytes->size() != region.byte_mask.size())
+            return make_error(ErrorCode::ReadFailed, "Provider read width mismatch");
+        return bytes;
+    }
+    std::vector<std::uint8_t> bytes(region.whole_value ? 0 : region.byte_mask.size());
+    auto left = region.byte_mask.size();
+    if (const auto found = service.storages.find(StorageKey{Claim(region)}); found != service.storages.end())
+        for (const auto& user : found->second.users) {
+            if (result(user).state != OperationState::Applied)
+                continue;
+            const auto& taken = *user.binding().region;
+            auto value = provider.prepare(taken, user.assignment().value);
+            if (!value)
+                return value.error();
+            if (region.whole_value)
+                return std::move(value->bytes);
+            for (std::size_t i = 0; i < taken.byte_mask.size(); ++i)
+                if (const auto at = taken.offset + i;
+                    at >= region.offset && at - region.offset < bytes.size()) {
+                    bytes[at - region.offset] = value->bytes[i];
+                    --left;
+                }
+        }
+    if (left)
+        return make_error(ErrorCode::NotFound, "no definition in effect says what it is");
+    return bytes;
+}
+bool Engine::Impl::acknowledge(Storage& storage, const Region& region, const std::vector<std::uint8_t>& seen,
+                               bool restore) {
+    if (storage.whole) {
+        auto& journal = *storage.whole;
+        if (!std::exchange(journal.suspended, false))
+            return false;
+        journal.last = seen;
+        if (restore) {
+            journal_bytes += seen.size() - journal.baseline.size();
+            journal.baseline = seen;
+        }
+        return true;
+    }
+    bool suspended = false;
+    for (std::size_t i = 0; i < region.byte_mask.size(); ++i)
+        if (const auto found = storage.bytes.find(region.offset + i); found != storage.bytes.end()) {
+            auto& journal = found->second;
+            const auto mask = static_cast<std::uint8_t>(region.byte_mask[i] & journal.suspended);
+            const auto put = [&](std::uint8_t& byte) {
+                byte = static_cast<std::uint8_t>((byte & ~mask) | (seen[i] & mask));
+            };
+            suspended |= mask != 0;
+            journal.suspended &= static_cast<std::uint8_t>(~mask);
+            put(journal.last);
+            if (restore)
+                put(journal.baseline);
+        }
+    return suspended;
 }
 void Engine::Impl::forget_whole(Storage& storage) {
     journal_bytes -= storage.whole->baseline.size();
     storage.whole.reset();
 }
-Engine::Impl::Bytes::iterator Engine::Impl::forget_byte(Storage& storage, Bytes::iterator journal) {
+void Engine::Impl::forget(Journal& journal) {
     --journal_bytes;
-    return storage.bytes.erase(journal);
+    journal.mask = 0;
 }
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
@@ -291,12 +365,12 @@ Result<RequestReceipt> Engine::replace_set(OwnerToken token, PatchSet patch) {
         return make_error(ErrorCode::InvalidArgument, "Patch set needs an ID and nonzero revision");
     const auto existing = owner.sets.find(patch.id);
     const auto revision = owner.revisions.find(patch.id);
-    if (existing != owner.sets.end() && patch.revision == existing->second.patch.revision) {
+    if (existing != owner.sets.end() && patch.revision == existing->second.patch->revision) {
 
-        if (same_content(existing->second.patch, patch)) {
+        if (same_content(*existing->second.patch, patch)) {
 
             impl_->requests.at(existing->second.request).released = false;
-            return RequestReceipt{existing->second.request, existing->second.patch.revision};
+            return RequestReceipt{existing->second.request, patch.revision};
         }
         return make_error(ErrorCode::RevisionConflict, "Revision already exists with different content");
     }
@@ -310,35 +384,36 @@ Result<RequestReceipt> Engine::replace_set(OwnerToken token, PatchSet patch) {
         return make_error(ErrorCode::LimitExceeded, "Request ID space exhausted");
     if (auto error = impl_->valid_assignments(patch.assignments); !error.ok())
         return error;
-    RequestStatus status;
-    status.receipt = {impl_->next_request++, patch.revision};
-    for (std::size_t i = 0; i < patch.assignments.size(); ++i) {
-        OperationResult operation;
-        operation.owner = token;
-        operation.owner_id = owner.info.id;
-        operation.set_id = patch.id;
-        operation.operation_index = i;
-        operation.label = patch.assignments[i].label;
-        operation.target = patch.assignments[i].locator.provider + " " + patch.assignments[i].locator.target;
-        operation.revision = patch.revision;
-        operation.request_id = status.receipt.request_id;
-        status.operations.push_back(std::move(operation));
+    patch.assignments.shrink_to_fit();
+    const auto content = std::make_shared<const PatchSet>(std::move(patch));
+    RequestStatus status{{impl_->next_request++, content->revision}, token, owner.info.id};
+    status.operations.resize(content->assignments.size());
+    for (std::size_t i = 0; i < status.operations.size(); ++i) {
+        status.operations[i].set = content;
+        status.operations[i].index = i;
     }
-    if (existing != owner.sets.end())
+    const bool fresh = existing == owner.sets.end();
+    if (!fresh)
         impl_->retire(owner, existing->second);
     const auto receipt = impl_->add_request(std::move(status));
     ++impl_->requests.at(receipt.request_id).holders;
-    owner.revisions[patch.id] = patch.revision;
-    auto& set = owner.sets[patch.id];
-    set.bindings.assign(patch.assignments.size(), {});
-    set.patch = std::move(patch);
+    owner.revisions[content->id] = content->revision;
+    auto& set = owner.sets[content->id];
+    set.bindings = std::vector<Impl::Binding>(content->assignments.size());
+    set.patch = content;
     set.request = receipt.request_id;
+    std::set<Impl::Operations*> targets;
     for (std::size_t index = 0; index < set.bindings.size(); ++index) {
         const Impl::Operation operation{&owner, &set, index};
+        set.bindings[index].fresh = fresh;
         auto& service = impl_->service(operation.assignment());
-        service.targets[operation.assignment().locator.target].insert(operation);
+        auto& target = service.targets[operation.assignment().locator.target];
+        target.add(operation);
+        targets.insert(&target);
         impl_->set_due(service, operation);
     }
+    for (auto* target : targets)
+        target->sort();
     impl_->active += set.bindings.size();
     return receipt;
 }
@@ -354,9 +429,8 @@ Result<RequestReceipt> Engine::remove_set(OwnerToken token, std::string_view set
     if (impl_->next_request == std::numeric_limits<std::uint64_t>::max())
         return make_error(ErrorCode::LimitExceeded, "Request ID space exhausted");
     auto status = impl_->requests.at(found->second.request).status;
-    status.receipt = {impl_->next_request++, found->second.patch.revision};
+    status.receipt = {impl_->next_request++, found->second.patch->revision};
     for (auto& operation : status.operations) {
-        operation.request_id = status.receipt.request_id;
         operation.state = OperationState::Removing;
         operation.error = {};
     }
@@ -367,29 +441,35 @@ Result<RequestReceipt> Engine::remove_set(OwnerToken token, std::string_view set
     return receipt;
 }
 
+const PatchSet* Engine::set(OwnerToken token, std::string_view set_id) const {
+    const auto owner = impl_->owner(token);
+    if (!owner)
+        return nullptr;
+    const auto found = owner.value()->sets.find(set_id);
+    return found == owner.value()->sets.end() ? nullptr : found->second.patch.get();
+}
 Result<RequestReceipt> Engine::disable_owner(OwnerToken token) {
     auto owner_result = impl_->owner(token);
     if (!owner_result)
         return owner_result.error();
     if (impl_->next_request == std::numeric_limits<std::uint64_t>::max())
         return make_error(ErrorCode::LimitExceeded, "Request ID space exhausted");
-    RequestStatus status;
-    status.receipt = {impl_->next_request++, 0};
     auto& owner = *owner_result.value();
+    RequestStatus status{{impl_->next_request++, 0}, token, owner.info.id};
     for (auto& [id, set] : owner.sets)
         impl_->retire(owner, set);
 
     std::vector<Impl::Removal::Part> parts;
-    std::set<std::tuple<std::string, std::uint64_t, std::uint64_t>> included;
+    std::set<std::pair<const PatchSet*, std::size_t>> included;
     for (const auto& prior : impl_->removals) {
-        const auto& operations = impl_->requests.at(prior.request).status.operations;
-        for (std::size_t i = 0; i < operations.size(); ++i) {
-            const auto& operation = operations[i];
-            if (operation.owner != token ||
-                !included.emplace(operation.set_id, operation.revision, operation.operation_index).second)
+        const auto& request = impl_->requests.at(prior.request).status;
+        if (request.owner != token)
+            continue;
+        for (std::size_t i = 0; i < request.operations.size(); ++i) {
+            const auto& operation = request.operations[i];
+            if (!included.emplace(operation.set.get(), operation.index).second)
                 continue;
             status.operations.push_back(operation);
-            status.operations.back().request_id = status.receipt.request_id;
             status.operations.back().state = OperationState::Removing;
             status.operations.back().error = {};
             parts.push_back(prior.parts[i]);
@@ -414,7 +494,7 @@ Result<ReadResult> Engine::read(OwnerToken token, const ResourceLocator& locator
     if (found == impl_->services.end())
         return make_error(ErrorCode::ProviderUnknown, "Provider is not registered");
     auto& provider = *found->second.provider;
-    if (auto answer = provider.read_value(locator, path))
+    if (auto answer = provider.read_value(locator, path, owner.value()->info.id))
         return std::move(*answer);
     auto region = provider.bind_owned(locator, path, owner.value()->info.id);
     if (!region)
@@ -423,22 +503,18 @@ Result<ReadResult> Engine::read(OwnerToken token, const ResourceLocator& locator
         return error;
     if (auto error = provider.validate(region.value()); !error.ok())
         return error;
-    auto bytes = provider.read(region.value());
+    auto bytes = impl_->read(found->second, region.value());
     if (!bytes)
         return bytes.error();
-    if (!region->whole_value && bytes->size() != region->byte_mask.size())
-        return make_error(ErrorCode::ReadFailed, "Provider read width mismatch");
     auto value = provider.decode(region.value(), bytes.value());
     if (!value)
         return value.error();
     return ReadResult{std::move(region).value(), std::move(value).value()};
 }
 
-Result<RequestStatus> Engine::status(std::uint64_t request_id) const {
+const RequestStatus* Engine::status(std::uint64_t request_id) const {
     const auto found = impl_->requests.find(request_id);
-    if (found == impl_->requests.end())
-        return make_error(ErrorCode::NotFound, "Request status not found");
-    return found->second.status;
+    return found == impl_->requests.end() ? nullptr : &found->second.status;
 }
 
 std::vector<std::uint64_t> Engine::take_changed() {
@@ -462,23 +538,25 @@ Error Engine::resume(OwnerToken token, std::string_view set_id, std::uint64_t re
     auto set = owner.value()->sets.find(set_id);
     if (set == owner.value()->sets.end())
         return make_error(ErrorCode::NotFound, "Patch set not found");
-    if (set->second.patch.revision != revision)
+    if (set->second.patch->revision != revision)
         return make_error(ErrorCode::StaleRevision, "Resume revision mismatch");
-    if (index >= set->second.patch.assignments.size())
+    if (index >= set->second.patch->assignments.size())
         return make_error(ErrorCode::InvalidArgument, "Operation index out of range");
     const Impl::Operation operation{owner.value(), &set->second, index};
     const auto& assignment = operation.assignment();
     auto& service = impl_->service(assignment);
     auto& provider = *service.provider;
-    auto region = provider.bind_owned(assignment.locator, assignment.path, owner.value()->info.id);
+    auto region = provider.bind_owned(assignment.locator, *assignment.path, owner.value()->info.id);
     if (!region)
         return region.error();
     if (auto error = valid_region(region.value()); !error.ok())
         return error;
-    const auto& [storage, bound, turn] = set->second.bindings[index];
-    if (!storage || bound.identity != region->identity || bound.storage_key != region->storage_key ||
-        bound.offset != region->offset || bound.byte_mask != region->byte_mask ||
-        bound.whole_value != region->whole_value || bound.byte_sequence != region->byte_sequence)
+    auto& binding = set->second.bindings[index];
+    const auto& bound = binding.region;
+    if (!binding.storage || bound->identity != region->identity ||
+        bound->storage_key != region->storage_key || bound->offset != region->offset ||
+        bound->byte_mask != region->byte_mask || bound->whole_value != region->whole_value ||
+        bound->byte_sequence != region->byte_sequence)
         return make_error(ErrorCode::TargetExpired, "Resume cannot acknowledge a replacement binding");
     if (auto error = provider.validate(region.value()); !error.ok())
         return error;
@@ -487,56 +565,40 @@ Error Engine::resume(OwnerToken token, std::string_view set_id, std::uint64_t re
         return expected.error();
     if (auto error = valid_encoding(region.value(), expected.value()); !error.ok())
         return error;
-    auto current = provider.read(region.value());
+    auto current = impl_->read(service, region.value());
     if (!current)
         return current.error();
-    if (!region->whole_value && current->size() != region->byte_mask.size())
-        return make_error(ErrorCode::ReadFailed, "Provider read width mismatch");
     const bool matches = region->whole_value
                              ? current.value() == expected->bytes
                              : mask_equal(current.value(), expected->bytes, region->byte_mask);
     if (!matches)
         return make_error(ErrorCode::ExpectationFailed, "External value changed before resume");
-    const auto journal_at = [&](std::size_t i) {
-        const auto found = storage->bytes.find(region->offset + i);
-        return found == storage->bytes.end() ? nullptr : &found->second;
-    };
-    bool suspended = storage->whole && storage->whole->suspended;
-    for (std::size_t i = 0; i < region->byte_mask.size(); ++i)
-        if (const auto* journal = journal_at(i))
-            suspended |= (journal->suspended & region->byte_mask[i]) != 0;
-    if (!suspended)
-        return make_error(ErrorCode::InvalidArgument, "Region is not drift suspended");
 
-    if (storage->whole) {
-        storage->whole->suspended = false;
-        storage->whole->last = std::move(current).value();
-    } else
-        for (std::size_t i = 0; i < region->byte_mask.size(); ++i)
-            if (auto* journal = journal_at(i)) {
-                const auto mask = region->byte_mask[i];
-                journal->suspended &= static_cast<std::uint8_t>(~mask);
-                journal->last =
-                    static_cast<std::uint8_t>((journal->last & ~mask) | (current.value()[i] & mask));
-            }
+    const bool passed = std::exchange(binding.passed, false);
+    if (!impl_->acknowledge(*binding.storage, region.value(), current.value(), false) && !passed)
+        return make_error(ErrorCode::InvalidArgument, "Region is not drift suspended");
     impl_->set_due(service, operation);
     return {};
 }
 
-std::vector<Origin> Engine::origins(std::string_view provider, std::string_view target) const {
-    std::vector<Origin> result;
+std::vector<InEffect> Engine::in_effect(std::string_view provider, std::string_view target) const {
     const auto service = impl_->services.find(provider);
     if (service == impl_->services.end())
-        return result;
+        return {};
     const auto found = service->second.targets.find(std::string(target));
     if (found == service->second.targets.end())
-        return result;
-    for (const auto& operation : found->second) {
-        const auto state = impl_->result(operation).state;
-        if (state == OperationState::Applied || state == OperationState::AlreadyEffective)
-            result.push_back({operation.owner->info.id, operation.assignment().locator.row,
-                              operation.set->request, operation.index});
-    }
+        return {};
+    std::vector<Impl::Operation> operations;
+    for (const auto& operation : found->second)
+        if (const auto state = impl_->result(operation).state;
+            state == OperationState::Applied || state == OperationState::AlreadyEffective)
+            operations.push_back(operation);
+    std::sort(operations.begin(), operations.end(),
+              [](const auto& left, const auto& right) { return left.weaker(right); });
+    std::vector<InEffect> result;
+    for (const auto& operation : operations)
+        result.push_back(
+            {&operation.owner->info, &operation.assignment(), operation.set->request, operation.index});
     return result;
 }
 
@@ -563,14 +625,43 @@ bool Engine::retry(std::span<const std::string_view> providers) {
                        [](const auto* service) { return !service->due.empty() || !service->failed.empty(); });
 }
 
-void Engine::notify_target(std::string_view provider, std::string_view target) {
+void Engine::end(std::string_view provider, const std::function<bool(const Assignment&)>& over) {
     const auto service = impl_->services.find(provider);
     if (service == impl_->services.end())
         return;
-    if (const auto found = service->second.targets.find(std::string(target));
-        found != service->second.targets.end())
-        for (const auto& operation : found->second)
-            impl_->set_due(service->second, operation);
+    for (const auto& [target, operations] : service->second.targets)
+        for (const auto& operation : operations)
+            if (!operation.binding().over && over(operation.assignment())) {
+                operation.binding().over = true;
+                impl_->set_due(service->second, operation);
+            }
+}
+
+bool Engine::refuse(std::string_view provider, std::string_view target, const Why& why) {
+    return impl_->each_on(provider, target, [&](auto& service, const auto& operation) {
+        auto& refused = operation.binding().refused;
+        auto error = refused ? std::nullopt : why(operation.owner->info, operation.assignment());
+        if (!error)
+            return false;
+        refused = std::make_shared<const Error>(std::move(*error));
+        impl_->set_due(service, operation);
+        return true;
+    });
+}
+bool Engine::readmit(std::string_view provider, std::string_view target) {
+    return impl_->each_on(provider, target, [&](auto& service, const auto& operation) {
+        if (!std::exchange(operation.binding().refused, nullptr))
+            return false;
+        impl_->set_due(service, operation);
+        return true;
+    });
+}
+
+void Engine::notify_target(std::string_view provider, std::string_view target) {
+    impl_->each_on(provider, target, [&](auto& service, const auto& operation) {
+        impl_->set_due(service, operation);
+        return true;
+    });
 }
 
 }

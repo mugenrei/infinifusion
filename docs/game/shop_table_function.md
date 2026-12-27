@@ -29,7 +29,7 @@ smtvv.shop_table_function.GetShopBuyTable(Index: integer) -> ShopBuyTable
 
 ```lua
 local row = smtvv.shop_table_function.GetShopBuyTable(1)
-infinifusion.log(smtvv.item_data.ItemIDGetName(row.ItemId))
+infinifusion.log(smtvv.item_data.ItemGetName(row.ItemId))
 ```
 
 In the game: `GetShopBuyTable(1)` gave `{EndFlag = 0, ItemId = 12, ShopListId = 1, StartFlag1 = 44, StartFlag2 = 318}` on the map and in a battle

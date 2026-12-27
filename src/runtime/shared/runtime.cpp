@@ -6,6 +6,7 @@
 #endif
 #include "formats/id_spaces.hpp"
 #include "infinifusion/sdk.hpp"
+#include "infinifusion_version.hpp"
 #include "platform/filesystem.hpp"
 #include <algorithm>
 #include <fstream>
@@ -56,6 +57,44 @@ uint32_t guarded_plugin_initialize(const IF_Plugin& plugin, const IF_Api* api, I
     }
 }
 
+std::filesystem::path unfinished(const std::filesystem::path& file) {
+    auto name = file;
+    return name += ".new";
+}
+
+std::filesystem::path existing(const std::filesystem::path& file) {
+    std::error_code error;
+    for (auto name : {file, unfinished(file)})
+        if (std::filesystem::exists(name, error))
+            return name;
+    return {};
+}
+std::string read_record(const std::filesystem::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    if (!input)
+        throw std::runtime_error("cannot open the file");
+    std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (input.bad())
+        throw std::runtime_error("cannot read the file");
+    return text;
+}
+void write_record(const std::filesystem::path& file, std::string_view text) {
+    const auto written = unfinished(file);
+    {
+        std::ofstream output(written, std::ios::binary | std::ios::trunc);
+        output.write(text.data(), static_cast<std::streamsize>(text.size()));
+        output.flush();
+        if (!output)
+            throw std::runtime_error("cannot write " + path_text(written));
+    }
+    std::error_code error;
+    std::filesystem::rename(written, file, error);
+    if (error) {
+        std::filesystem::remove(file);
+        std::filesystem::rename(written, file);
+    }
+}
+
 bool guarded_plugin_poll(const IF_Plugin& plugin, const IF_Api* api, IF_Owner owner) noexcept {
     try {
         plugin.poll(api, owner);
@@ -78,7 +117,7 @@ void SharedRuntime::stop(const char* where, const char* why) noexcept {
 void SharedRuntime::attach_engine(std::shared_ptr<unreal::ReflectionBindings> bindings,
                                   std::shared_ptr<unreal::ValueOperations> values,
                                   std::shared_ptr<unreal::EngineAllocator> allocator,
-                                  std::shared_ptr<unreal::ObjectSerialOperation> serial,
+                                  std::shared_ptr<unreal::ObjectOperations> serial,
                                   std::shared_ptr<unreal::FunctionDispatcher> dispatch,
                                   std::function<void(std::string_view, std::string_view)> log) {
     if (engine_)
@@ -107,27 +146,20 @@ void SharedRuntime::load_ids(const std::filesystem::path& file) {
     if (file.empty() || !ids_file_.empty())
         return;
     ids_file_ = file;
-    auto written = file;
-    written += ".new";
-    std::error_code error;
-    auto source = file;
-    if (!std::filesystem::exists(source, error)) {
-        if (!std::filesystem::exists(written, error)) {
-            log(log_info, "$id: " + path_text(file) + " does not exist yet; it is created when a mod creates a new "
-                                                     "entry with $id");
-            return;
-        }
-        source = written;
+    const auto source = existing(file);
+    if (source.empty()) {
+        log(log_info, "$id: " + path_text(file) +
+                          " does not exist yet; it is created when a mod creates a new "
+                          "entry with $id");
+        return;
     }
     try {
-        std::ifstream input(source, std::ios::binary);
-        if (!input)
-            throw std::runtime_error("cannot open the file");
-        const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        auto ledger = formats::ids::read_ledger(text);
-        log(log_info, "$id: " + std::to_string(ledger.entries.size()) + " assignments read from " + path_text(source));
+        auto ledger = formats::ids::read_ledger(read_record(source));
+        log(log_info,
+            "$id: " + std::to_string(ledger.entries.size()) + " assignments read from " + path_text(source));
         host.set_id_ledger(std::move(ledger));
     } catch (const std::exception& e) {
+        std::error_code error;
         auto aside = file;
         aside += ".corrupt";
         for (int n = 2; std::filesystem::exists(aside, error); ++n) {
@@ -149,29 +181,97 @@ void SharedRuntime::save_ids() {
     const auto& file = ids_file_;
     if (!unsaved_ids_ || file.empty() || std::chrono::steady_clock::now() < next_ids_save_)
         return;
-    auto written = file;
-    written += ".new";
     try {
-        {
-            std::ofstream output(written, std::ios::binary | std::ios::trunc);
-            const auto text = formats::ids::write_ledger(*unsaved_ids_);
-            output.write(text.data(), static_cast<std::streamsize>(text.size()));
-            output.flush();
-            if (!output)
-                throw std::runtime_error("cannot write " + path_text(written));
-        }
-        std::error_code error;
-        std::filesystem::rename(written, file, error);
-        if (error) {
-            std::filesystem::remove(file);
-            std::filesystem::rename(written, file);
-        }
+        write_record(file, formats::ids::write_ledger(*unsaved_ids_));
         unsaved_ids_.reset();
     } catch (const std::exception& e) {
         next_ids_save_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         log(log_error, "$id: cannot save the assignments to " + path_text(file) + ": " + e.what() +
                            "; trying again in 30 seconds");
     }
+}
+
+void SharedRuntime::load_settings(const std::filesystem::path& file) {
+    if (file.empty() || !settings_file_.empty())
+        return;
+    settings_file_ = file;
+    read_settings(true);
+}
+
+void SharedRuntime::read_settings(bool at_once) {
+    if (settings_file_.empty())
+        return;
+    std::string bytes;
+    try {
+        if (const auto source = existing(settings_file_); !source.empty())
+            bytes = read_record(source);
+        settings_error_ = false;
+    } catch (const std::exception& e) {
+        if (!std::exchange(settings_error_, true))
+            log(log_error, path_text(settings_file_) + ": " + e.what() + "; what was chosen before stays");
+        return;
+    }
+    if (!at_once && bytes != settings_read_ && settings_next_ != bytes) {
+        settings_next_ = std::move(bytes);
+        return;
+    }
+    settings_next_.reset();
+    reload_settings_ = false;
+    if (!at_once && bytes == settings_read_)
+        return;
+    settings_read_ = std::move(bytes);
+    unsaved_settings_.reset();
+    std::string text;
+    try {
+        text = decode_text(settings_read_);
+        settings_refused_ = false;
+    } catch (const std::invalid_argument&) {
+        settings_refused_ = true;
+        log(log_error, path_text(settings_file_) +
+                           " is neither UTF-8 nor UTF-16 text; what was chosen before stays, and the file is "
+                           "left as it is");
+        return;
+    }
+    host.set_settings(text);
+}
+void SharedRuntime::save_settings() {
+    auto file = host.settings_file();
+    for (const auto& note : file.notes)
+        host.log(note.mod, note.level, note.text);
+    if (file.text)
+        unsaved_settings_ = std::move(file.text);
+    const auto now = std::chrono::steady_clock::now();
+    if (!unsaved_settings_ || settings_file_.empty() || settings_refused_ || now < next_settings_save_)
+        return;
+    try {
+        const auto source = existing(settings_file_);
+        if ((source.empty() ? std::string{} : read_record(source)) != settings_read_) {
+            next_settings_save_ = now + std::chrono::seconds(2);
+            return;
+        }
+        write_record(settings_file_, *unsaved_settings_);
+        settings_read_ = std::move(*unsaved_settings_);
+        unsaved_settings_.reset();
+        next_settings_save_ = {};
+    } catch (const std::exception& e) {
+        next_settings_save_ = now + std::chrono::seconds(30);
+        log(log_error, "cannot write the settings of the mods to " + path_text(settings_file_) + ": " +
+                           e.what() + "; trying again in 30 seconds");
+    }
+}
+
+bool SharedRuntime::define_own(std::string_view id, std::string_view name,
+                               const std::vector<sdk::Definition>& definitions) {
+    const auto api = host.api();
+    const IF_OwnerInfo info{sizeof(info), INT32_MIN, sdk::text(id), sdk::text(name),
+                            sdk::text("infinifusion")};
+    IF_Owner owner{};
+    IF_Request request{};
+    const bool defined = api.register_owner(&info, &owner) == IF_OK &&
+                         sdk::define(&api, owner, "own", definitions, &request) == IF_OK;
+    if (request)
+        api.release(owner, request);
+    return defined;
 }
 
 void SharedRuntime::hide_absent_quests() {
@@ -190,18 +290,10 @@ void SharedRuntime::hide_absent_quests() {
                                                              {"conditions.1.count", 1}})}})});
         names += (names.empty() ? "" : ", ") + std::to_string(number);
     }
-    const auto api = host.api();
-    const IF_OwnerInfo info{sizeof(info), INT32_MIN, sdk::text("infinifusion.quests"),
-                            sdk::text("Quests of mods that are gone"), sdk::text("infinifusion")};
-    IF_Owner owner{};
-    IF_Request request{};
-    if (api.register_owner(&info, &owner) != IF_OK ||
-        sdk::define(&api, owner, "quests", definitions, &request) != IF_OK)
-        log(log_error, "quests of mods that are not here could not be hidden from the quest log: " + names);
-    else
+    if (define_own("infinifusion.quests", "Quests of mods that are gone", definitions))
         log(log_info, "hidden from the quest log, as their mods are not here: " + names);
-    if (request)
-        api.release(owner, request);
+    else
+        log(log_error, "quests of mods that are not here could not be hidden from the quest log: " + names);
 }
 
 bool SharedRuntime::start_mods(const ModSettings& settings) {
@@ -211,16 +303,23 @@ bool SharedRuntime::start_mods(const ModSettings& settings) {
     mod_settings_ = settings;
     mods_started_ = true;
     load_ids(settings.ids_file);
+    load_settings(settings.settings_file);
     if (settings.enabled) {
         mods_ = std::make_unique<host::Mods>(
             host.api(), settings.directory,
             [this](std::string_view source, uint32_t level, std::string_view message) {
                 host.log(source, level, message);
+            },
+            [this](std::string_view id) -> std::optional<std::string> {
+                if (id == "infinifusion")
+                    return INFINIFUSION_VERSION;
+                return host.runs(id) ? std::optional<std::string>("") : std::nullopt;
             });
         mods_started_ = mods_->start();
     }
     hide_absent_quests();
     save_ids();
+    save_settings();
     next_mod_scan_ = std::chrono::steady_clock::now() + settings.poll_interval;
     return mods_started_;
 }
@@ -272,6 +371,7 @@ platform::ModuleLoadStatus SharedRuntime::load_native(platform::NativeModuleLoad
 bool SharedRuntime::start_executable_clients(platform::NativeModuleLoader& loader,
                                              const ClientSettings& settings, const ClientPaths& paths) {
     load_ids(paths.ids_file);
+    load_settings(paths.settings_file);
     if (!native_names_resolved_) {
         native_names_ =
             configured_or_all(settings.native_plugins, paths.plugins_directory, loader.module_extension());
@@ -279,8 +379,7 @@ bool SharedRuntime::start_executable_clients(platform::NativeModuleLoader& loade
     }
     while (next_configured_native_ < native_names_.size()) {
         const auto& name = native_names_[next_configured_native_];
-        const std::filesystem::path filename(
-            std::u8string_view(reinterpret_cast<const char8_t*>(name.data()), name.size()));
+        const auto filename = platform::path_from(name);
         if (filename.empty() || filename.has_parent_path() || filename == "." || filename == "..") {
             log(log_error, "Native module configuration requires a basename: " + name);
             ++next_configured_native_;
@@ -349,14 +448,17 @@ void SharedRuntime::poll_clients(bool manual_reload, std::chrono::steady_clock::
                                (detail.empty() ? "" : ": " + detail));
         }
     }
-    if (mods_) {
 
-        const bool scan = mod_settings_.hot_reload && now >= next_mod_scan_;
-        if (scan)
-            next_mod_scan_ = now + mod_settings_.poll_interval;
+    const bool scan = mod_settings_.hot_reload && now >= next_mod_scan_;
+    if (scan)
+        next_mod_scan_ = now + mod_settings_.poll_interval;
+    reload_settings_ |= manual_reload;
+    if (scan || reload_settings_)
+        read_settings(false);
+    if (mods_)
         mods_->poll(manual_reload, scan);
-    }
     save_ids();
+    save_settings();
 }
 
 }

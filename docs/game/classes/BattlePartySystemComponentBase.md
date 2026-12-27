@@ -49,7 +49,7 @@ A number without a fighter does nothing, or gives 0. The class `BattlePartySyste
 | [`AddOrder`](#addorder) | Lets a fighter who came later act in this turn too. |
 | [`AddOrderArray`](#addorderarray) | Lets several fighters who came later act in this turn too. |
 | [`AddPrevTurnInfoMinusDamageNum`](#addprevturninfominusdamagenum) | Raises the number `m_MinusDamageNum` of `GetPrevTurnInfo`: how often a fighter was hit in a weakness this turn. |
-| [`ApplyBarrierSkillIncludedDefenceAishou`](#applybarrierskillincludeddefenceaishou) | Works out again a fighter's affinities with their shields. |
+| [`ApplyBarrierSkillIncludedDefenceAishou`](#applybarrierskillincludeddefenceaishou) | Works out again a fighter's affinities with their shields, as the player is shown them. Call it after DebugSetAishou. |
 | [`ApplyBossFlag`](#applybossflag) | Gives an enemy the boss's rules of its record. |
 | [`ApplyCure`](#applycure) | Gives a fighter HP and MP and takes ailments from them. |
 | [`ApplyDamage`](#applydamage) | Takes HP and MP from a fighter and gives them ailments, as an attack does. It counts as being hit. |
@@ -317,7 +317,7 @@ A number without a fighter does nothing, or gives 0. The class `BattlePartySyste
 | [`UniqueSkill_ChangeTest`](#uniqueskill_changetest) | A test of the makers: lets one fighter turn into the kind of another. |
 | [`UniqueSkill_SkillTekisei`](#uniqueskill_skilltekisei) | Works out what Innate Skills change in everybody's potentials. |
 | [`UpdateActionAfter`](#updateactionafter) | Cleans up after a fighter has acted: moves the command among what they did before. |
-| [`UpdateAid`](#updateaid) | Lets a fighter's raised and lowered stats get one turn older. |
+| [`UpdateAid`](#updateaid) | Lets a fighter's raised and lowered stats get one turn older, and ends those with no turns left. |
 | [`UpdateAidCycle`](#updateaidcycle) | Lets everybody's raised and lowered stats get one turn older. |
 | [`UpdateBarrier`](#updatebarrier) | Lets a fighter's shields get one turn older, and ends those whose turns are over. |
 | [`UpdateBossAishou`](#updatebossaishou) | Gives every enemy that changed its kind the affinities it should have now. |
@@ -634,7 +634,7 @@ AddPrevTurnInfoMinusDamageNum(partyIndex: integer)
 
 ### ApplyBarrierSkillIncludedDefenceAishou
 
-Works out again a fighter's affinities with their shields.
+Works out again a fighter's affinities with their shields, as the player is shown them. Call it after DebugSetAishou.
 
 ```lua
 ApplyBarrierSkillIncludedDefenceAishou(partyIndex: integer)
@@ -5217,7 +5217,7 @@ UpdateActionAfter(partyIndex: integer)
 
 ### UpdateAid
 
-Lets a fighter's raised and lowered stats get one turn older.
+Lets a fighter's raised and lowered stats get one turn older, and ends those with no turns left.
 
 ```lua
 UpdateAid(partyIndex: integer)

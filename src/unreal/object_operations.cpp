@@ -1,11 +1,10 @@
-#include "unreal/object_serial.hpp"
+#include "unreal/object_operations.hpp"
 #include "unreal/object_discovery.hpp"
 
 namespace infinifusion::unreal {
 
-SerialAdmission certify_owned_object_serial(ObjectBindings& bindings, ObjectSerialOperation& operation,
+SerialAdmission certify_owned_object_serial(ObjectDiscovery& discovery, ObjectOperations& operation,
                                             void* object) {
-    ObjectDiscovery discovery(bindings);
     const auto before = discovery.certify(object);
     if (!before)
         return {};

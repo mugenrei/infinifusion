@@ -1,7 +1,10 @@
 #include "host/api_host.hpp"
 #include "host/definitions.hpp"
+#include "host/mod_functions.hpp"
+#include "host/save_data.hpp"
 #include "host/tbcr_service.hpp"
 #include "core/path_identity.hpp"
+#include "core/suggest.hpp"
 #include "formats/json.hpp"
 #include "infinifusion/sdk.hpp"
 
@@ -184,27 +187,48 @@ struct Host::Impl {
         bool removal{};
         bool disabling{};
         IF_Status summary{};
-        std::vector<IF_Status> operations;
+
+        struct Operation {
+            std::shared_ptr<const core::PatchSet> set;
+            uint32_t index{}, state{}, error{};
+            bool restore_skipped{}, drifted{};
+            uint64_t object_index{}, object_serial{};
+            IF_Owner effective_owner{};
+        };
+        std::vector<Operation> operations;
 
         std::vector<uint32_t> definitions;
         std::optional<IF_ReadResult> read;
         std::string capture_payload;
         std::optional<core::Value> read_value;
-
-        std::map<uint32_t, std::string> whole_messages;
-        void say(IF_Status& status, uint32_t index, std::string_view message) {
-            text_copy(status.message, message);
-            if (message.size() < sizeof(status.message))
-                whole_messages.erase(index);
-            else
-                whole_messages.insert_or_assign(index, std::string(message));
+        std::string message;
+        std::map<uint32_t, std::string> messages;
+        void say(std::string_view text) {
+            message = text;
+            text_copy(summary.message, text);
         }
-        void say(std::string_view message) { say(summary, IF_STATUS_SUMMARY, message); }
-        std::string message(uint32_t index) const {
-            const auto whole = whole_messages.find(index);
-            return whole != whole_messages.end() ? whole->second
-                   : index == IF_STATUS_SUMMARY  ? summary.message
-                                                 : operations.at(index).message;
+        uint32_t definition(std::size_t operation) const {
+            return operation < definitions.size() ? definitions[operation] + 1 : 0;
+        }
+        const std::string& message_of(uint32_t operation) const {
+            static const std::string none;
+            const auto found = messages.find(operation);
+            return found != messages.end() ? found->second : none;
+        }
+        IF_Status status(uint32_t index) const {
+            const auto& operation = operations[index];
+            IF_Status out = summary;
+            out.state = operation.state;
+            out.error = operation.error;
+            out.effective_owner = operation.effective_owner;
+            out.object_index = operation.object_index;
+            out.object_serial = operation.object_serial;
+            out.baseline_restore_skipped = operation.restore_skipped;
+            out.drift_detected = operation.drifted;
+            out.definition = definition(index);
+            text_copy(out.message, message_of(index));
+            path_copy(out.path, operation.set->assignments[operation.index].label);
+            return out;
         }
     };
     struct Work {
@@ -214,6 +238,8 @@ struct Host::Impl {
         core::ResourceLocator target;
         core::PropertyPath path;
         std::string set_id;
+        std::vector<uint32_t> definitions;
+        bool again{};
         uint64_t revision{};
         uint32_t operation_index{};
         core::Value observed = core::Value::boolean(false);
@@ -231,16 +257,7 @@ struct Host::Impl {
     std::unordered_map<std::string, IF_TableState, core::PathHash, core::PathEqual> table_observations;
     std::unordered_map<std::string, IF_TbcrState, core::PathHash, core::PathEqual> tbcr_observations;
     std::function<bool(const std::string&)> asset_held;
-
-    std::map<std::pair<std::string, std::string>, std::map<std::pair<uint64_t, uint64_t>, std::string>>
-        left_out;
     std::set<std::string> undo_failures;
-    const std::string* left_out_reason(uint64_t request, uint64_t operation) const {
-        for (const auto& [asset, operations] : left_out)
-            if (const auto found = operations.find({request, operation}); found != operations.end())
-                return &found->second;
-        return nullptr;
-    }
     std::map<IF_Request, std::shared_ptr<Request>> requests;
     std::deque<Work> admissions;
     std::deque<Work> queries;
@@ -258,9 +275,25 @@ struct Host::Impl {
     };
     formats::ids::Ledger id_ledger;
     bool id_ledger_changed{};
+    std::shared_ptr<SaveData> saves;
+
+    std::vector<formats::ids::Entry> save_names;
     std::map<std::pair<IF_Owner, std::string>, DefinedIds> defined_ids;
     std::map<std::pair<IF_Owner, std::string>, uint64_t> define_revisions;
+    Settings settings;
+
+    struct Following {
+        uint64_t number{}, revision{};
+        int64_t order{};
+        std::vector<std::string> services;
+        std::vector<json::Value> descriptions;
+        std::set<std::string, std::less<>> settings;
+        std::weak_ptr<Request> request;
+    };
+    std::map<std::pair<IF_Owner, std::string>, Following> following;
+    uint64_t next_following{};
     std::set<std::string, std::less<>> logical;
+    std::map<std::string, Host::Action, std::less<>> actions;
     std::set<std::string, std::less<>> available_services;
     Callbacks callbacks;
     std::map<IF_Owner, std::pair<int32_t, std::string>> owner_order;
@@ -355,6 +388,8 @@ struct Host::Impl {
 
         const auto services = game_services;
         const auto capture = capture_service;
+        const bool of_mod = work.kind == Work::Invoke && work.call.target.provider == mod_functions::service;
+        const bool there = of_mod && runs(work.call.target.target);
         auto* context = ExecutorContext::current;
         const bool release = !faulted && ready;
         if (release) {
@@ -378,6 +413,13 @@ struct Host::Impl {
         std::string json;
         bool dispatched{}, uncertain{};
         uint64_t object_index{}, object_serial{};
+        const auto take = [&](InvokeOutcome result) {
+            json = std::move(result.json);
+            error = std::move(result.error);
+            dispatched = result.dispatched;
+            object_index = result.object_index;
+            object_serial = result.object_serial;
+        };
         if (faulted)
             error = core::make_error(core::ErrorCode::Faulted, "host faulted before execution");
         else if (!ready)
@@ -403,14 +445,15 @@ struct Host::Impl {
             } catch (...) {
                 error = core::make_error(core::ErrorCode::Internal, "capture service failed");
             }
-        }
-        else if (!services)
+        } else if (!services && !of_mod)
             error = core::make_error(core::ErrorCode::CapabilityUnavailable,
                                      "game services unavailable at execution");
         else {
             try {
-                const auto operations = services->operations();
-                if (work.kind == Work::ObjectSearch) {
+                const auto operations = of_mod ? GameServiceOperations{} : services->operations();
+                if (of_mod)
+                    take(mod_functions::run(callbacks, work.call, there));
+                else if (work.kind == Work::ObjectSearch) {
                     if (!operations.search) {
                         error = core::make_error(core::ErrorCode::CapabilityUnavailable,
                                                  "object search is not installed on this backend");
@@ -425,14 +468,8 @@ struct Host::Impl {
                     if (!operations.invoke) {
                         error = core::make_error(core::ErrorCode::CapabilityUnavailable,
                                                  "function invocation is not installed on this backend");
-                    } else {
-                        auto result = services->invoke(work.call, deadline);
-                        json = std::move(result.json);
-                        error = std::move(result.error);
-                        dispatched = result.dispatched;
-                        object_index = result.object_index;
-                        object_serial = result.object_serial;
-                    }
+                    } else
+                        take(services->invoke(work.call, deadline));
                 }
             } catch (...) {
                 error = core::make_error(core::ErrorCode::Internal,
@@ -543,11 +580,10 @@ struct Host::Impl {
         *output = request->id;
         return IF_OK;
     }
+
     uint32_t define(IF_Owner owner, const std::string& set_id, uint64_t revision, int64_t order,
-                    const std::vector<std::string>& services, const std::vector<json::Value>& descriptions,
+                    const std::vector<std::string>& services, std::vector<json::Value> descriptions,
                     std::optional<definitions::Failure> refusal, IF_Request* output) {
-        if (!output)
-            return IF_INVALID_ARGUMENT;
         if (!owners.contains(owner) || !owners.at(owner))
             return static_cast<uint32_t>(core::ErrorCode::StaleToken);
         if (faulted)
@@ -555,15 +591,38 @@ struct Host::Impl {
         if (disabling_owners.contains(owner))
             return IF_STALE_TOKEN;
         const auto& mod = owner_ids.at(owner);
+        const auto refuse_set = [&](const definitions::Failure& failure) -> uint32_t {
+            if (output)
+                return refuse(owner, failure, output);
+            log(source_line(mod, 2,
+                            "kept what it had before the player's change: " +
+                                (failure.definition < services.size()
+                                     ? services[failure.definition] + " (definition " +
+                                           std::to_string(failure.definition + 1) + "): "
+                                     : std::string{}) +
+                                failure.message));
+            return static_cast<uint32_t>(failure.code);
+        };
+        std::vector<Settings::Setting> own;
+        Following follows;
+        std::vector<bool> uncounted(descriptions.size());
+        if (!refusal)
+            refusal = with_settings(owner, set_id, services, descriptions, uncounted, own, follows);
+        if (!refusal && revision && !follows.settings.empty())
+            refusal = definitions::Failure{definitions::whole_set, core::ErrorCode::InvalidArgument,
+                                           "the host makes a set with settings in it again when the player "
+                                           "changes one, so it numbers it itself: revision must be 0"};
         definitions::Set set;
         std::vector<definitions::Input> inputs;
         for (std::size_t i = 0; !refusal && i < descriptions.size(); ++i) {
             for (const auto& service : definitions::services())
-                if (service.name == services[i] && !(providers.contains(std::string(service.provider)) &&
-                                                     providers.contains(std::string(service.second))))
+                if (!uncounted[i] && service.name == services[i] &&
+                    !std::ranges::all_of(
+                        std::array{service.provider, service.second, service.third, service.fourth},
+                        [&](std::string_view provider) { return providers.contains(std::string(provider)); }))
                     refusal = definitions::Failure{i, core::ErrorCode::CapabilityUnavailable,
                                                    "this build does not offer " + services[i]};
-            inputs.push_back({services[i], &descriptions[i]});
+            inputs.push_back({services[i], &descriptions[i], !uncounted[i]});
         }
 
         const std::pair<IF_Owner, std::string> key{owner, set_id};
@@ -575,7 +634,14 @@ struct Host::Impl {
                 claims.insert(claims.end(), ids.claims.begin(), ids.claims.end());
             }
         if (!refusal)
-            refusal = set.parse(mod, inputs, declarations);
+            refusal = set.parse(mod, inputs, declarations, set_id);
+        descriptions = {};
+        for (const auto& [definition, function] : set.functions())
+            if (!refusal && !callbacks.has(owner, function, tbcr::record_functions))
+                refusal = definitions::Failure{definition, core::ErrorCode::NotFound,
+                                               "set.$function: this mod has no callback " +
+                                                   std::to_string(function) + " at " +
+                                                   std::string(tbcr::record_functions)};
         auto ledger = id_ledger;
         bool ledger_changed{};
         std::vector<std::optional<uint64_t>> numbers;
@@ -613,28 +679,46 @@ struct Host::Impl {
         if (!refusal)
             refusal = set.compile(numbers, assignments, definition_of);
         if (refusal)
-            return refuse(owner, *refusal, output);
+            return refuse_set(*refusal);
         if (assignments.size() > UINT32_MAX)
-            return refuse(owner,
-                          {definitions::whole_set, core::ErrorCode::OutOfRange,
-                           "the set has more changes than a request can report"},
-                          output);
+            return refuse_set({definitions::whole_set, core::ErrorCode::OutOfRange,
+                               "the set has more changes than a request can report"});
         auto& last = define_revisions[key];
         Work work;
         work.kind = Work::Define;
-        work.request = std::make_shared<Request>();
-        work.request->owner = owner;
-        work.request->definitions = std::move(definition_of);
         work.set = {set_id, revision ? revision : last + 1, order, std::move(assignments)};
         if (const auto at = unrestored_definition(work.set))
-            return refuse(owner,
-                          {work.request->definitions[at - 1], core::ErrorCode::InvalidArgument,
-                           "this definition is always restored when its mod is disabled"},
-                          output);
+            return refuse_set({definition_of[at - 1], core::ErrorCode::InvalidArgument,
+                               "this definition is always restored when its mod is disabled"});
+        work.definitions = std::move(definition_of);
         const auto next = work.set.revision;
-        const auto result = enqueue(std::move(work), output);
-        if (result != IF_OK)
-            return result;
+        const auto followed = following.find(key);
+        if (output) {
+            const auto request = work.request = std::make_shared<Request>();
+            request->owner = owner;
+            if (const auto result = enqueue(std::move(work), output); result != IF_OK)
+                return result;
+            if (!follows.settings.empty()) {
+                follows.number = followed == following.end() ? ++next_following : followed->second.number;
+                follows.revision = next;
+                follows.order = order;
+                follows.services = services;
+                follows.request = request;
+                following.insert_or_assign(key, std::move(follows));
+            } else if (followed != following.end())
+                following.erase(followed);
+            settings.define(owner, set_id, std::move(own));
+        } else {
+            work.again = true;
+            followed->second.revision = next;
+            work.request = followed->second.request.lock();
+            if (!work.request) {
+                work.request = std::make_shared<Request>();
+                work.request->owner = owner;
+                work.request->released = true;
+            }
+            admissions.push_back(std::move(work));
+        }
         last = std::max(last, next);
         defined_ids[key] = {set.declarations(), set.claims()};
         if (owner_order[owner].first == INT32_MIN)
@@ -643,9 +727,50 @@ struct Host::Impl {
             id_ledger = std::move(ledger);
             id_ledger_changed = true;
         }
+        for (std::size_t i = 0; saves && i < numbers.size(); ++i)
+            if (const auto& one = set.declarations()[i]; numbers[i] && one.space->in_saves)
+                saves->defined({one.mod, std::string(one.space->name), one.name, *numbers[i]});
         for (const auto& note : notes)
             log(source_line(mod, 1, note));
         return IF_OK;
+    }
+
+    std::optional<definitions::Failure>
+    with_settings(IF_Owner owner, const std::string& set_id, const std::vector<std::string>& services,
+                  std::vector<json::Value>& descriptions, std::vector<bool>& uncounted,
+                  std::vector<Settings::Setting>& own, Following& follows) {
+        std::size_t i = 0;
+        try {
+            for (; i < descriptions.size(); ++i) {
+                uncounted[i] = services[i] == Settings::service;
+                if (!uncounted[i])
+                    asked(descriptions[i], follows.settings);
+                else if (descriptions[i].find("when"))
+                    throw description::Refused("a setting has no when: the player finds it in the file "
+                                               "whatever they chose; put it into a file without one");
+                else
+                    own.push_back(Settings::Setting::read(descriptions[i]));
+            }
+            i = definitions::whole_set;
+            if (own.empty() && follows.settings.empty())
+                return {};
+            const auto present = settings.present(owner, set_id, own);
+            if (follows.settings.empty())
+                return {};
+            follows.descriptions = descriptions;
+            for (i = 0; i < descriptions.size(); ++i) {
+                if (uncounted[i])
+                    continue;
+                const auto* when = descriptions[i].find("when");
+                uncounted[i] = when && !counts(*when, present);
+                descriptions[i] = filled(descriptions[i], present);
+            }
+        } catch (const description::Refused& e) {
+            return definitions::Failure{i, e.code, e.what()};
+        } catch (const std::exception& e) {
+            return definitions::Failure{i, core::ErrorCode::InvalidArgument, e.what()};
+        }
+        return {};
     }
     std::shared_ptr<Request> lookup(IF_Owner owner, IF_Request id) {
         auto found = requests.find(id);
@@ -659,6 +784,10 @@ struct Host::Impl {
     void forget(const std::shared_ptr<Request>& request) {
         request->released = true;
         requests.erase(request->id);
+        part(request);
+    }
+
+    void part(const std::shared_ptr<Request>& request) {
         const auto [first, last] = handles.equal_range(request->core_id);
         const auto handle =
             std::find_if(first, last, [&](const auto& item) { return item.second == request; });
@@ -666,6 +795,14 @@ struct Host::Impl {
             return;
         handles.erase(handle);
         let_go(request->core_id);
+    }
+
+    bool runs(std::string_view id) const {
+        const auto key = core::name_key(id);
+        return std::ranges::any_of(owner_ids, [&](const auto& owner) {
+            return owners.at(owner.first) && !disabling_owners.contains(owner.first) &&
+                   core::name_key(owner.second) == key;
+        });
     }
     void retire_owner_callbacks(IF_Owner owner) {
         if (const auto removed = callbacks.retire(owner))
@@ -743,28 +880,44 @@ struct Host::Impl {
         return true;
     }
 
-    std::string held_assets(const core::PatchSet& set) const {
-        std::set<std::string> assets;
+    std::string held_assets(IF_Owner owner, const core::PatchSet& set) const {
+        if (!asset_held)
+            return {};
+        std::map<std::string, std::array<std::vector<const core::Assignment*>, 2>> assets;
+        for (const auto& [from, when] : {std::pair{&set, 0}, {engine.set(owner, set.id), 1}})
+            if (from)
+                for (const auto& assignment : from->assignments)
+                    if (logical.contains(assignment.locator.provider))
+                        assets[assignment.locator.target][when].push_back(&assignment);
         std::string names;
-        for (const auto& assignment : set.assignments) {
-            const auto& [provider, asset, row, guard] = assignment.locator;
-            if (asset_held && logical.contains(provider) && assets.insert(asset).second && asset_held(asset))
+        for (const auto& [asset, both] : assets)
+            if (!std::ranges::equal(both[0], both[1],
+                                    [](const auto* a, const auto* b) { return same_assignment(*a, *b); }) &&
+                asset_held(asset))
                 names += (names.empty() ? "" : ", ") + asset;
-        }
         return names;
     }
 
     void admit(Work& work) {
         const SlowWork timed(*this, work);
         auto& request = *work.request;
-        if (settle_cancelled(request))
+        if (settle_cancelled(request)) {
+            if (const auto followed = following.find({request.owner, work.set.id});
+                followed != following.end() && followed->second.revision == work.set.revision)
+                following.erase(followed);
             return;
+        }
         request.summary.observed = 1;
-        const auto held = work.kind == Work::Define ? held_assets(work.set) : std::string{};
+        const auto held = work.kind == Work::Define ? held_assets(request.owner, work.set) : std::string{};
         const auto receipt = work.kind == Work::Define
                                  ? engine.replace_set(request.owner, std::move(work.set))
                              : work.kind == Work::Remove ? engine.remove_set(request.owner, work.set_id)
                                                          : engine.disable_owner(request.owner);
+        if (!receipt && work.again) {
+            log(source_line(owner_ids.at(request.owner), 2,
+                            "kept what it had before the player's change: " + receipt.error().message));
+            return;
+        }
         if (!receipt) {
             request.summary.state = IF_REJECTED;
             request.summary.error = static_cast<uint32_t>(receipt.error().code);
@@ -772,6 +925,9 @@ struct Host::Impl {
             request.summary.settled = 1;
             return;
         }
+        if (work.again)
+            part(work.request);
+        request.definitions = std::move(work.definitions);
         if (!held.empty())
             log(source_line(owner_ids.at(request.owner), 1,
                             "the game loaded these before, so what is new for them shows when it loads them "
@@ -829,26 +985,47 @@ struct Host::Impl {
                 (target.empty() ? std::string{} : " target=" + std::string(target)));
     }
 
+    template <class Provider>
+    std::vector<typename Provider::Definition> definitions(const Provider& provider,
+                                                           std::string_view asset = {}) const {
+        std::vector<typename Provider::Definition> all;
+        if (faulted)
+            return all;
+        const auto id = provider.id();
+        for (const auto& target : asset.empty() ? engine.targets(id) : std::vector{std::string(asset)})
+            std::ranges::move(Provider::definitions(engine.in_effect(id, target)), std::back_inserter(all));
+        return all;
+    }
+
+    bool refuse(std::string_view service, std::string_view asset, const core::Engine::Why& why) {
+        if (faulted || !engine.refuse(service, asset, why))
+            return false;
+        record(engine.reconcile_target(service, asset), asset);
+        return true;
+    }
+
     void copy_statuses() {
         for (const auto core_id : engine.take_changed())
             stale.insert(core_id);
         for (const auto core_id : std::exchange(stale, {})) {
-            const auto status = engine.status(core_id);
+            const auto* status = engine.status(core_id);
             if (!status)
                 continue;
             for (const auto& operation : status->operations)
-                if (operation.state == core::OperationState::RestoreFailed)
+                if (operation.state == core::OperationState::RestoreFailed) {
+                    const auto& assignment = operation.assignment();
                     if (auto line =
-                            source_line(operation.owner_id, 2,
-                                        operation.target + ": " + operation.label +
-                                            (operation.label.empty() ? "" : ": ") +
+                            source_line(status->owner_id, 2,
+                                        assignment.locator.provider + " " + assignment.locator.target + ": " +
+                                            assignment.label + (assignment.label.empty() ? "" : ": ") +
                                             "could not be undone; the game still has the mod's value: " +
                                             operation.error.message);
                         undo_failures.insert(line).second)
                         log(std::move(line));
+                }
             const auto [first, last] = handles.equal_range(core_id);
             for (auto handle = first; handle != last; ++handle)
-                copy_status(*handle->second, status.value());
+                copy_status(*handle->second, *status);
         }
     }
     void copy_status(Request& request, const core::RequestStatus& status) {
@@ -859,31 +1036,22 @@ struct Host::Impl {
         request.summary.pending_count = static_cast<uint32_t>(status.pending_count);
         request.summary.rejected_count = static_cast<uint32_t>(status.rejected_count);
         request.operations.clear();
-        request.whole_messages.clear();
+        request.operations.reserve(status.operations.size());
+        request.messages.clear();
         for (const auto& operation : status.operations) {
-            IF_Status copied = request.summary;
             const auto index = static_cast<uint32_t>(request.operations.size());
-            copied.definition = request.operations.size() < request.definitions.size()
-                                    ? request.definitions[request.operations.size()] + 1
-                                    : 0;
-            copied.state = static_cast<uint32_t>(operation.state);
-            copied.error = static_cast<uint32_t>(operation.error.code);
-            copied.effective_owner = operation.effective_owner;
-            copied.object_index = operation.identity.object_index;
-            copied.object_serial = operation.identity.object_serial;
-            copied.baseline_restore_skipped = operation.baseline_restore_skipped;
-            copied.drift_detected = operation.drift_detected;
-            request.say(copied, index, operation.error.message);
-            path_copy(copied.path, operation.label);
-            if (const auto* reason = copied.state == IF_APPLIED || copied.state == IF_ALREADY_EFFECTIVE
-                                         ? left_out_reason(request.core_id, request.operations.size())
-                                         : nullptr) {
-                copied.state = IF_REJECTED;
-                copied.error = IF_EXPECTATION_FAILED;
-                request.say(copied, index, *reason);
-                ++request.summary.rejected_count;
-            }
-            request.operations.push_back(copied);
+            Request::Operation copied{operation.set,
+                                      static_cast<uint32_t>(operation.index),
+                                      static_cast<uint32_t>(operation.state),
+                                      static_cast<uint32_t>(operation.error.code),
+                                      operation.baseline_restore_skipped,
+                                      operation.drift_detected,
+                                      operation.identity.object_index,
+                                      operation.identity.object_serial,
+                                      operation.effective_owner};
+            if (!operation.error.message.empty())
+                request.messages.emplace(index, operation.error.message);
+            request.operations.push_back(std::move(copied));
         }
         request.summary.error = IF_OK;
         request.say("");
@@ -894,33 +1062,32 @@ struct Host::Impl {
 
             const auto any = [&](uint32_t state) {
                 return std::any_of(request.operations.begin(), request.operations.end(),
-                                   [&](const IF_Status& operation) { return operation.state == state; });
+                                   [&](const auto& operation) { return operation.state == state; });
             };
             request.summary.state = any(IF_APPLIED)             ? IF_APPLIED
                                     : any(IF_ALREADY_EFFECTIVE) ? IF_ALREADY_EFFECTIVE
                                                                 : request.operations.front().state;
             request.summary.definition = 0;
-            const auto message_of = [&](const IF_Status& operation) {
-                return request.message(static_cast<uint32_t>(&operation - request.operations.data()));
+            const auto tell = [&](uint32_t index) {
+                request.summary.state = request.operations[index].state;
+                request.summary.error = request.operations[index].error;
+                request.summary.definition = request.definition(index);
+                request.say(request.message_of(index));
             };
-            for (const auto& operation : request.operations)
-                if (operation.state == IF_REJECTED || operation.state == IF_FAULTED ||
-                    operation.state == IF_RESTORE_FAILED || operation.state == IF_DRIFTED) {
-                    request.summary.state = operation.state;
-                    request.summary.error = operation.error;
-                    request.summary.definition = operation.definition;
-                    request.say(message_of(operation));
+            const auto count = static_cast<uint32_t>(request.operations.size());
+            for (uint32_t index = 0; index < count; ++index)
+                if (const auto state = request.operations[index].state;
+                    state == IF_REJECTED || state == IF_FAULTED || state == IF_RESTORE_FAILED ||
+                    state == IF_DRIFTED) {
+                    tell(index);
                     break;
                 }
             if (request.summary.error == IF_OK && !status.settled) {
-                for (const auto& operation : request.operations)
-                    if (operation.state == IF_WAITING_TARGET || operation.state == IF_WAITING_RUNTIME ||
-                        operation.state == IF_REMOVING || operation.state == IF_PREPARED ||
-                        operation.state == IF_ACCEPTED) {
-                        request.summary.state = operation.state;
-                        request.summary.error = operation.error;
-                        request.summary.definition = operation.definition;
-                        request.say(message_of(operation));
+                for (uint32_t index = 0; index < count; ++index)
+                    if (const auto state = request.operations[index].state;
+                        state == IF_WAITING_TARGET || state == IF_WAITING_RUNTIME || state == IF_REMOVING ||
+                        state == IF_PREPARED || state == IF_ACCEPTED) {
+                        tell(index);
                         break;
                     }
             }
@@ -1047,6 +1214,7 @@ uint32_t IF_CALL register_owner(const IF_OwnerInfo* info, IF_Owner* output) {
         host->owners[*output] = true;
         host->owner_ids[*output] = copy_string(info->id);
         host->owner_order[*output] = {info->priority, copy_string(info->ordering_key)};
+        host->settings.start(*output, copy_string(info->id), copy_string(info->name));
         host->log("API owner registered token=" + std::to_string(*output) + " id=" + host->owner_ids[*output]);
         return IF_OK;
     });
@@ -1082,7 +1250,7 @@ uint32_t IF_CALL define(IF_Owner owner, const IF_DefinitionSet* input, IF_Reques
             descriptions.push_back(std::move(*parsed.value));
         }
         std::scoped_lock lock(host->mutex);
-        return host->define(owner, set_id, input->revision, input->order, services, descriptions,
+        return host->define(owner, set_id, input->revision, input->order, services, std::move(descriptions),
                             std::move(refusal), output);
     });
 }
@@ -1171,6 +1339,15 @@ uint32_t invoke_work(IF_Owner owner, const IF_InvokeSpec* input, Host::Impl::Wor
                  input->expected_object_serial,
                  copy_string(input->expected_properties)};
     auto& call = work.call;
+    if (call.target.provider == mod_functions::service) {
+        if (call.target.target.empty() || call.function.empty() || call.flags ||
+            !call.expected_properties.empty())
+            return IF_INVALID_ARGUMENT;
+        return mod_functions::list(call.arguments)
+                   ? static_cast<uint32_t>(IF_OK)
+                   : refused(core::make_error(core::ErrorCode::InvalidArgument,
+                                              "the arguments of a mod's function are a list"));
+    }
     if (call.arguments.empty())
         call.arguments = "{}";
     if (call.target.provider != "unreal.object" || call.target.target.empty() || call.function.empty())
@@ -1282,10 +1459,14 @@ uint32_t remove_or_disable(IF_Owner owner, IF_String id, IF_Request* output, boo
         const auto set_id = work.set_id;
         const auto result = host->enqueue(std::move(work), output);
 
-        if (result == IF_OK)
-            std::erase_if(host->defined_ids, [&](const auto& item) {
-                return item.first.first == owner && (disable || item.first.second == set_id);
-            });
+        const auto withdrawn = [&](const auto& item) {
+            return item.first.first == owner && (disable || item.first.second == set_id);
+        };
+        if (result == IF_OK) {
+            std::erase_if(host->defined_ids, withdrawn);
+            std::erase_if(host->following, withdrawn);
+            disable ? host->settings.retire(owner) : host->settings.remove(owner, set_id);
+        }
         if (result == IF_OK && disable)
             std::erase_if(host->define_revisions,
                           [&](const auto& item) { return item.first.first == owner; });
@@ -1309,14 +1490,15 @@ uint32_t IF_CALL status(IF_Owner owner, IF_Request id, uint32_t index, IF_Status
         auto request = host->lookup(owner, id);
         if (!request)
             return IF_INVALID_HANDLE;
-        if (index == UINT32_MAX)
+        if (index == IF_STATUS_SUMMARY) {
             *output = request->summary;
-        else {
-            if (index >= request->operations.size())
-                return IF_NOT_READY;
-            *output = request->operations[index];
+            last_text = request->message;
+            return IF_OK;
         }
-        last_text = request->message(index);
+        if (index >= request->operations.size())
+            return IF_NOT_READY;
+        *output = request->status(index);
+        last_text = request->message_of(index);
         return IF_OK;
     });
 }
@@ -1451,7 +1633,7 @@ uint32_t IF_CALL capabilities(IF_Capability* out, uint32_t capacity, uint32_t* c
             {"infinifusion.define", 0, !host->faulted},
             {"unreal.object.get", 0, provider("unreal.object")},
             {"unreal.object", 0, provider("unreal.object")},
-            {"smtvv.tbcr", 0, operational && publication.tbcr_update},
+            {"smtvv.tbcr", 2, operational && publication.tbcr_update},
             {"smtvv.tbcr.append", 0, operational && publication.tbcr_append},
             {"unreal.data_table", 0, operational && publication.table},
             {"smtvv.script_message", 0, operational && publication.message},
@@ -1463,10 +1645,17 @@ uint32_t IF_CALL capabilities(IF_Capability* out, uint32_t capacity, uint32_t* c
             {"unreal.reflection.dump", 0, operational && host->capture_service,
              host->capture_service != nullptr},
             {"infinifusion.callbacks", 0, !host->faulted},
+            {"infinifusion.setting", 0, !host->faulted},
+            {"infinifusion.mod", 0, !host->faulted},
             {"infinifusion.tick", 1, operational},
+            {"infinifusion.after", 0, operational},
+            {"infinifusion.every", 0, operational},
 
             {"unreal.function.on", 0, operational && host->available_services.contains("unreal.function.on")},
-            {"smtvv.unit", 0, provider("smtvv.unit")},
+
+            {"smtvv.unit", 2, provider("smtvv.unit")},
+
+            {"smtvv.battle", 0, operational && host->available_services.contains("smtvv.battle")},
 
             {"smtvv.unit_cap", 0, provider("smtvv.unit_cap"), host->providers.contains("smtvv.unit_cap")},
 
@@ -1475,9 +1664,17 @@ uint32_t IF_CALL capabilities(IF_Capability* out, uint32_t capacity, uint32_t* c
              host->available_services.contains("smtvv.stat_item_limit")},
             {"unreal.console_variable", 0, provider("unreal.console_variable")},
             {"unreal.material", 0, provider("unreal.material")},
+            {"unreal.widget", 0, provider("unreal.widget")},
             {"smtvv.event_flag", 0, operational && publication.tbcr_append},
             {"smtvv.event_script", 0, operational && publication.table && publication.message},
             {"smtvv.mission_data", 0, operational && publication.tbcr_append && publication.message},
+            {"smtvv.skill_data", 0, operational && publication.tbcr_append && publication.message},
+            {"smtvv.devil_data", 0,
+             operational && publication.tbcr_append && publication.message && publication.table &&
+                 provider("unreal.object")},
+
+            {"infinifusion.save", 0, provider("infinifusion.save"),
+             host->providers.contains("infinifusion.save")},
         };
         *count = static_cast<uint32_t>(std::size(entries));
         if (capacity < *count)
@@ -1549,6 +1746,11 @@ uint32_t IF_CALL callback_register(IF_Owner owner, const IF_CallbackSpec* input,
         if (!host->owners.contains(owner) || !host->owners.at(owner) || host->disabling_owners.contains(owner) ||
             order == host->owner_order.end())
             return IF_STALE_TOKEN;
+        if (const auto error = mod_functions::check(
+                host->callbacks, [&](std::string_view id) { return host->runs(id); },
+                host->owner_ids.at(owner), point, target);
+            !error.ok())
+            return refused(error);
         const auto added =
             host->callbacks.add({owner, host->owner_ids.at(owner), order->second.first, order->second.second},
                                 std::move(point), std::move(target), input->function, input->user_data);
@@ -1577,8 +1779,8 @@ uint32_t IF_CALL context_get(IF_Context id, IF_String name, IF_ReadResult* outpu
             return IF_INVALID_HANDLE;
         const auto key = copy_string(name);
         std::optional<core::Value> value;
-        if (const auto written = context->writes.find(key); written != context->writes.end())
-            value = written->second;
+        if (const auto* written = context->written(key))
+            value = *written;
         else if (!context->frame)
             return refused(core::make_error(core::ErrorCode::NotFound, "this callback point has no values"));
         else {
@@ -1606,12 +1808,11 @@ uint32_t IF_CALL context_set(IF_Context id, IF_String name, const IF_Value* inpu
         auto value = copy_value(*input);
         if (!context->frame)
             return refused(core::make_error(core::ErrorCode::NotFound, "this callback point has no values"));
-        const auto pending = context->writes.find(key);
-        auto checked =
-            context->frame->check(key, value, pending != context->writes.end() ? &pending->second : nullptr);
+        auto checked = context->frame->check(key, value, context->written(key));
         if (!checked)
             return refused(checked.error());
-        context->writes.insert_or_assign(std::move(key), std::move(checked.value()));
+        std::erase_if(context->writes, [&](const auto& write) { return write.first == key; });
+        context->writes.emplace_back(std::move(key), std::move(checked.value()));
         return IF_OK;
     });
 }
@@ -1647,6 +1848,92 @@ uint32_t IF_CALL context_invoke(IF_Context id, const IF_InvokeSpec* input, IF_Re
     return run_in_context(
         id, output, [&](IF_Owner owner, Host::Impl::Work& work) { return invoke_work(owner, input, work); });
 }
+uint32_t IF_CALL context_act(IF_Context id, const IF_Definition* input) {
+    return guarded([&]() -> uint32_t {
+        if (!input || input->size != sizeof(*input) || input->reserved)
+            return IF_INVALID_ARGUMENT;
+        const auto* context = CallbackContext::find(id);
+        if (!context)
+            return IF_INVALID_HANDLE;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        const auto service = copy_string(input->service);
+        const auto parsed = json::parse(copy_string(input->description));
+        if (!parsed.value)
+            return refused(core::make_error(core::ErrorCode::InvalidArgument,
+                                            "the description is not JSON: " + parsed.error->message));
+        Host::Mod mod{context->owner, {}};
+        const Host::Action* run{};
+        {
+            std::scoped_lock lock(host->mutex);
+            if (host->faulted)
+                return IF_FAULT_ERROR;
+            mod.name = host->owner_ids.at(mod.owner);
+            const auto found = host->actions.find(service);
+            if (found == host->actions.end()) {
+                std::vector<std::string> names;
+                for (const auto& [name, action] : host->actions)
+                    names.push_back(name);
+                return refused(core::make_error(core::ErrorCode::NotFound,
+                                                service + " is no action" + core::known_names(service, names)));
+            }
+            run = &found->second;
+        }
+        core::Error error;
+        try {
+            (*run)(mod, *parsed.value);
+        } catch (const core::Error& failure) {
+            error = failure;
+        } catch (const description::Refused& failure) {
+            error = core::make_error(failure.code, failure.what());
+        }
+        last_text.clear();
+        return error.ok() ? static_cast<uint32_t>(IF_OK) : refused(error);
+    });
+}
+uint32_t IF_CALL id(IF_Owner owner, IF_String label, uint64_t* number) {
+    return guarded([&]() -> uint32_t {
+        if (!number)
+            return IF_INVALID_ARGUMENT;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        const auto name = copy_string(label);
+        std::scoped_lock lock(host->mutex);
+        for (const auto& [set, ids] : host->defined_ids)
+            for (const auto& declaration : ids.declarations)
+                if (set.first == owner && declaration.name == name)
+                    for (const auto& entry : host->id_ledger.entries)
+                        if (entry.mod == declaration.mod && entry.name == name &&
+                            entry.space == declaration.space->name) {
+                            *number = entry.value;
+                            return IF_OK;
+                        }
+        return refused(core::make_error(core::ErrorCode::NotFound,
+                                        "$id \"" + name + "\": this mod has created nothing with that name"));
+    });
+}
+uint32_t IF_CALL setting(IF_Owner owner, IF_String name, const IF_CopyBuffer* output, uint64_t* size) {
+    return guarded([&]() -> uint32_t {
+        if (!size)
+            return IF_INVALID_ARGUMENT;
+        auto* host = get();
+        if (!host)
+            return IF_NOT_READY;
+        std::string value;
+        try {
+            value = host->settings.value(owner, copy_string(name));
+        } catch (const description::Refused& failure) {
+            return refused(core::make_error(failure.code, failure.what()));
+        }
+        *size = value.size();
+        if (const auto error = copy_buffer_status(output, value.size()))
+            return error;
+        copy_payload(output, {reinterpret_cast<const uint8_t*>(value.data()), value.size()});
+        return IF_OK;
+    });
+}
 
 uint32_t IF_CALL last_message(const IF_CopyBuffer* output, uint64_t* size) {
     if (!size)
@@ -1660,8 +1947,13 @@ uint32_t IF_CALL last_message(const IF_CopyBuffer* output, uint64_t* size) {
 }
 
 Host::Host() : impl_(std::make_unique<Impl>()) {
-    for (const auto* point : {"infinifusion.tick", "unreal.data_table", "smtvv.script_message", "smtvv.tbcr"})
+    for (const auto* point : {"infinifusion.tick", "unreal.data_table", "smtvv.script_message", "smtvv.tbcr",
+                              tbcr::record_functions})
         impl_->callbacks.add_point(point, false);
+    impl_->callbacks.add_point(std::string(Settings::service), false);
+    for (const auto point : {Callbacks::after, Callbacks::every, mod_functions::offer, mod_functions::before,
+                             mod_functions::after})
+        impl_->callbacks.add_point(std::string(point), true);
     for (const auto& provider :
          std::initializer_list<std::shared_ptr<core::Provider>>{impl_->tbcr, impl_->tables, impl_->messages})
         if (const auto error = add_provider(provider); !error.ok())
@@ -1707,7 +1999,10 @@ IF_Api Host::api() const {
             context_search,
             context_invoke,
             define,
-            last_message};
+            last_message,
+            id,
+            context_act,
+            setting};
 }
 void Host::set_capture_service(std::shared_ptr<CaptureService> service) {
     std::scoped_lock lock(impl_->mutex);
@@ -1739,15 +2034,25 @@ core::Error Host::add_provider(std::shared_ptr<core::Provider> provider) {
 }
 std::vector<core::TbcrPatchProvider::Definition> Host::tbcr_definitions(std::string_view asset) {
     const auto lock = host_lock(this, impl_->mutex);
-    return impl_->faulted ? decltype(impl_->tbcr->definitions()){} : impl_->tbcr->definitions(asset);
+    return impl_->definitions(*impl_->tbcr, asset);
+}
+std::string Host::change_record(const core::TbcrPatchProvider::Definition& definition, uint32_t record,
+                                std::span<uint8_t> bytes) {
+    const auto* asset = formats::tbcr::asset(definition.asset);
+    const auto* table = asset ? formats::tbcr::table(*asset, definition.table_index) : nullptr;
+    if (!table)
+        return "the table has no field names";
+    tbcr::RecordFrame frame(*table, record, bytes);
+    const auto* context = executor_context(this);
+    return impl_->callbacks.run_one(definition.function, frame, context && context->locked);
 }
 std::vector<core::TablePatchProvider::Definition> Host::table_definitions(std::string_view asset) {
     const auto lock = host_lock(this, impl_->mutex);
-    return impl_->faulted ? decltype(impl_->tables->definitions()){} : impl_->tables->definitions(asset);
+    return impl_->definitions(*impl_->tables, asset);
 }
 std::vector<core::TablePatchProvider::Definition> Host::message_definitions(std::string_view asset) {
     const auto lock = host_lock(this, impl_->mutex);
-    return impl_->faulted ? decltype(impl_->messages->definitions()){} : impl_->messages->definitions(asset);
+    return impl_->definitions(*impl_->messages, asset);
 }
 void Host::set_id_ledger(formats::ids::Ledger ledger) {
     std::scoped_lock lock(impl_->mutex);
@@ -1759,7 +2064,93 @@ std::optional<formats::ids::Ledger> Host::changed_id_ledger() {
     if (!impl_->id_ledger_changed)
         return {};
     impl_->id_ledger_changed = false;
-    return impl_->id_ledger;
+    return formats::ids::adopt(impl_->id_ledger, impl_->save_names);
+}
+void Host::add_saves(std::size_t room) {
+    auto saves = std::make_shared<SaveData>(room);
+    if (const auto error = add_provider(saves); !error.ok())
+        throw std::runtime_error(error.message);
+    add_callback_point(std::string(SaveData::loaded_point), false);
+    add_action(std::string(SaveData::set_action), [saves](const Mod& mod, const json::Value& description) {
+        saves->set(mod.name, description);
+    });
+    std::scoped_lock lock(impl_->mutex);
+    impl_->saves = std::move(saves);
+}
+std::string Host::save_text() {
+    auto [text, left_out] = impl_->saves->text();
+    if (!left_out.empty())
+        log("save", 2, left_out);
+    return text;
+}
+void Host::game_began(std::string_view start, const std::optional<std::string>& text) {
+    if (text) {
+        SaveData::Loaded loaded;
+        std::string failure;
+        try {
+            loaded = impl_->saves->load(*text);
+        } catch (const std::runtime_error& error) {
+            failure = error.what();
+        }
+        const auto lock = host_lock(this, impl_->mutex);
+        const auto say = [&](uint32_t level, const std::string& message) {
+            impl_->log(source_line("save", level, message));
+        };
+        if (!failure.empty())
+            say(2, "what mods keep in this save cannot be read (" + failure + "); they start without it");
+        if (loaded.names != impl_->save_names) {
+            impl_->save_names = std::move(loaded.names);
+            impl_->id_ledger_changed = true;
+        }
+        for (const auto& [owner, id] : impl_->owner_ids)
+            if (impl_->owners.at(owner))
+                loaded.mods.erase(id);
+        std::string away;
+        for (const auto& mod : loaded.mods)
+            away += (away.empty() ? "" : ", ") + mod;
+        if (!away.empty())
+            say(1, "this save has things of mods that are not here now: " + away + "; they stay in it");
+        std::string moved;
+        for (const auto& [now, saved] : loaded.moved)
+            moved += now.space + " " + std::to_string(now.value) + " is \"" + now.name + "\" of " + now.mod +
+                     " now, in the save " +
+                     (now.value == saved.value ? "\"" + saved.name + "\" of " + saved.mod
+                                               : "it has " + std::to_string(saved.value)) +
+                     "; ";
+        if (!moved.empty())
+            say(2, "this save was made with other numbers: " + moved +
+                       "the save's count from the next start on, so start the game again before you play on");
+    }
+    impl_->callbacks.later({std::string(SaveData::loaded_point),
+                            "the start of a game",
+                            {{"start", core::Value::string(std::string(start))}}});
+}
+void Host::set_settings(std::string_view text) {
+    const auto changes = impl_->settings.take(text);
+    std::scoped_lock lock(impl_->mutex);
+    for (const auto& [owner, values] : changes) {
+        std::vector<std::pair<uint64_t, std::string>> sets;
+        for (const auto& [key, set] : impl_->following)
+            if (key.first == owner && std::ranges::any_of(values, [&](const auto& value) {
+                    return set.settings.contains(value.first);
+                }))
+                sets.emplace_back(set.number, key.second);
+        std::ranges::sort(sets);
+        for (const auto& [number, id] : sets) {
+            const auto& set = impl_->following.at({owner, id});
+            (void)impl_->define(owner, id, 0, set.order, set.services, set.descriptions, {}, nullptr);
+        }
+        std::string changed;
+        for (const auto& [name, value] : values)
+            changed += (changed.empty() ? "{" : ",") + json::quote(name) + ":" + value;
+        impl_->callbacks.later({std::string(Settings::service),
+                                "a change of settings",
+                                {{"changed", core::Value::json(changed + "}")}},
+                                owner});
+    }
+}
+Settings::File Host::settings_file() {
+    return impl_->settings.file();
 }
 std::vector<uint64_t> Host::absent_ids(std::string_view space) {
     std::scoped_lock lock(impl_->mutex);
@@ -1806,36 +2197,14 @@ void Host::published(std::string_view service, std::string_view asset, std::span
          "a publication",
          {{"asset", core::Value::string(std::string(asset))},
           {"error", error.empty() ? core::Value::json("null") : core::Value::string(std::move(error))}}});
-    const auto lock = host_lock(this, impl_->mutex);
-    std::unordered_multimap<std::string, const core::Refusal*> by_row;
-    for (const auto& refusal : refused)
-        by_row.emplace(core::name_key(refusal.row), &refusal);
-    std::map<std::pair<uint64_t, uint64_t>, std::string> operations;
-    if (!refused.empty() || !failure.empty())
-        for (const auto& origin : impl_->engine.origins(service, asset)) {
-            const std::pair operation{origin.request_id, origin.operation_index};
-            if (!failure.empty()) {
-                operations[operation] = "the asset was left as loaded: " + std::string(failure);
-                continue;
-            }
-            const auto [first, last] = by_row.equal_range(core::name_key(origin.row));
-            for (auto at = first; at != last; ++at)
-                if (at->second->owner.empty() || at->second->owner == origin.owner_id)
-                    operations.emplace(operation, at->second->text);
-        }
-    const std::pair key{std::string(service), core::path_key(asset)};
-    const auto stored = impl_->left_out.find(key);
-    if (stored == impl_->left_out.end() ? operations.empty() : stored->second == operations)
-        return;
-    for (const auto& [operation, reason] : operations)
-        impl_->stale.insert(operation.first);
-    if (stored != impl_->left_out.end())
-        for (const auto& [operation, reason] : stored->second)
-            impl_->stale.insert(operation.first);
-    if (operations.empty())
-        impl_->left_out.erase(stored);
-    else
-        impl_->left_out[key] = std::move(operations);
+    executor_refuse(service, asset, refused);
+    if (!failure.empty()) {
+        const auto lock = host_lock(this, impl_->mutex);
+        impl_->refuse(service, asset, [&](const auto&, const auto&) {
+            return core::make_error(core::ErrorCode::ExpectationFailed,
+                                    "the asset was left as loaded: " + std::string(failure));
+        });
+    }
 }
 void Host::set_runtime_ready(bool ready) {
     std::scoped_lock lock(impl_->mutex);
@@ -1846,11 +2215,12 @@ std::vector<std::string> Host::object_targets() {
     std::scoped_lock lock(impl_->mutex);
     return impl_->engine.targets("unreal.object");
 }
-std::optional<std::vector<std::string>> Host::changed_object_targets(uint64_t& generation) {
+std::optional<std::vector<std::string>> Host::changed_targets(std::string_view provider,
+                                                              uint64_t& generation) {
     std::unique_lock lock(impl_->mutex, std::try_to_lock);
     if (!lock.owns_lock() || generation == impl_->definitions_generation)
         return std::nullopt;
-    auto targets = impl_->engine.targets("unreal.object");
+    auto targets = impl_->engine.targets(provider);
     generation = impl_->definitions_generation;
     return targets;
 }
@@ -1869,7 +2239,7 @@ std::optional<std::vector<std::string>> Host::changed_definition_packages(uint64
         }
     };
     for (const auto* provider : {impl_->tables.get(), impl_->messages.get()})
-        for (const auto& definition : provider->definitions()) {
+        for (const auto& definition : impl_->definitions(*provider)) {
             add(definition.asset);
             for (const auto& [field, text] : definition.fields)
                 add(text);
@@ -1902,12 +2272,9 @@ void Host::fault(std::string message) {
         request->summary.pending_count = 0;
         request->say(message);
         for (uint32_t i = 0; i < request->operations.size(); ++i) {
-            auto& operation = request->operations[i];
-            operation.state = IF_FAULTED;
-            operation.error = IF_FAULT_ERROR;
-            operation.settled = 1;
-            operation.pending_count = 0;
-            request->say(operation, i, message);
+            request->operations[i].state = IF_FAULTED;
+            request->operations[i].error = IF_FAULT_ERROR;
+            request->messages[i] = message;
         }
     }
     impl_->admissions.clear();
@@ -1968,8 +2335,12 @@ void Host::executor_tick(std::chrono::steady_clock::time_point deadline,
         const ExecutorContext context(this);
         impl_->tick(deadline, started, lock);
     }
+    const auto* context = executor_context(this);
+    impl_->callbacks.pass(seconds, context && context->locked);
+    const std::string none;
     for (auto& event : impl_->callbacks.take_events())
-        dispatch(event.point, {}, &event);
+        impl_->callbacks.run(event.point, std::span(&none, 1), &event, context && context->locked,
+                             event.owner);
     Event frame{"infinifusion.tick", "a frame", {{"seconds", core::Value::floating(seconds)}}};
     dispatch(frame.point, {}, &frame);
 }
@@ -1982,6 +2353,20 @@ void Host::set_service(std::string id, bool available) {
 }
 void Host::add_callback_point(std::string point, bool targeted) {
     impl_->callbacks.add_point(std::move(point), targeted);
+}
+bool Host::listened(std::string_view point) {
+    return impl_->callbacks.listened(point);
+}
+void Host::add_action(std::string service, Action run) {
+    std::scoped_lock lock(impl_->mutex);
+    impl_->actions.insert_or_assign(std::move(service), std::move(run));
+}
+bool Host::stopped(IF_Owner owner) {
+    return impl_->callbacks.retired(owner);
+}
+bool Host::runs(std::string_view id) {
+    std::scoped_lock lock(impl_->mutex);
+    return impl_->runs(id);
 }
 std::uint64_t Host::callback_generation() const noexcept {
     return impl_->callbacks.generation();
@@ -2012,9 +2397,61 @@ bool Host::executor_definitions() {
     impl_->copy_statuses();
     return true;
 }
+void Host::executor_readmit(std::string_view service, std::string_view asset) {
+    const auto lock = host_lock(this, impl_->mutex);
+    if (impl_->engine.readmit(service, asset))
+        impl_->record(impl_->engine.reconcile_target(service, asset), asset);
+}
+bool Host::executor_refuse(std::string_view service, std::string_view asset,
+                           std::span<const core::Refusal> refused) {
+    if (refused.empty())
+        return false;
+    const auto lock = host_lock(this, impl_->mutex);
+    std::unordered_multimap<std::string, const core::Refusal*> by_row;
+    for (const auto& refusal : refused)
+        by_row.emplace(core::name_key(refusal.row), &refusal);
+    const bool any = impl_->refuse(
+        service, asset, [&](const auto& owner, const auto& assignment) -> std::optional<core::Error> {
+            const auto [first, last] = by_row.equal_range(core::name_key(assignment.locator.row));
+            for (auto at = first; at != last; ++at)
+                if (at->second->owner.empty() || at->second->owner == owner.id)
+                    return core::make_error(core::ErrorCode::ExpectationFailed, at->second->text);
+            return std::nullopt;
+        });
+    return any && std::ranges::any_of(impl_->engine.in_effect(service, asset), [&](const auto& other) {
+               return by_row.contains(core::name_key(other.assignment->locator.row));
+           });
+}
+void Host::executor_end(std::string_view provider, const std::function<bool(const core::Assignment&)>& over) {
+    const auto lock = host_lock(this, impl_->mutex);
+    if (const auto* running = executor_context(this); impl_->faulted || (running && running->locked))
+        return;
+    const ExecutorContext context(this);
+    impl_->admit_definitions();
+    impl_->engine.end(provider, over);
+}
+void Host::executor_settle(std::string_view provider, bool all) {
+    const auto lock = host_lock(this, impl_->mutex);
+    if (const auto* running = executor_context(this);
+        !impl_->ready || impl_->faulted || (running && running->locked))
+        return;
+    const ExecutorContext context(this);
+    impl_->admit_definitions();
+    if (all)
+        for (const auto& target : impl_->engine.targets(provider))
+            impl_->engine.notify_target(provider, target);
+    if (impl_->engine.retry({&provider, 1}))
+        impl_->record(impl_->engine.reconcile({&provider, 1}));
+    impl_->copy_statuses();
+}
+bool Host::executor_applying() {
+    const auto* running = executor_context(this);
+    return running && running->locked;
+}
 bool Host::executor_object_definitions(std::string_view target, bool refresh) {
     constexpr std::string_view objects = "unreal.object";
-    if (target.empty() || executor_context(this))
+
+    if (const auto* running = executor_context(this); target.empty() || (running && running->locked))
         return false;
     std::scoped_lock lock(impl_->mutex);
     if (!impl_->ready || impl_->faulted || !impl_->providers.contains(std::string(objects)))

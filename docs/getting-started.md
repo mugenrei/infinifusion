@@ -70,7 +70,10 @@ You need two things for any change: the asset's path, and the names inside it.
 - For IDs and labels there are [lists you can filter](ids/README.md).
 - For everything else I use [FModel](https://fmodel.app) to look into the game's paks. The path is what
   FModel shows, starting with `/Game/`. A field that shows as
-  `Camera_FOV_12_706467AF40ACBCF117A47CBACC9E162F` can be written `Camera_FOV`.
+  `MsgAsset_2_BE129CF040410E30C604E1A9FAB1549C` can be written `MsgAsset`.
+
+A table can also be one the game never reads. I once changed a camera table that only the debug menu uses, and wondered for
+a while. If the log says your change is in and nothing looks different, that is worth a thought.
 
 Copy names, don't type them. A row name like `0225_ネコショウグン` is hard to type right.
 

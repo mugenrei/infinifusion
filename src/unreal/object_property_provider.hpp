@@ -3,7 +3,7 @@
 #include "core/provider.hpp"
 #include "unreal/engine_libraries.hpp"
 #include "unreal/managed_value_bridge.hpp"
-#include "unreal/object_serial.hpp"
+#include "unreal/object_operations.hpp"
 #include "unreal/object_targets.hpp"
 #include <cstdint>
 #include <memory>
@@ -21,7 +21,7 @@ public:
         std::uint64_t certificates{};
     };
 
-    ObjectPropertyProvider(ReflectionBindings&, ObjectTargets&, ObjectSerialOperation&, ValueOperations&,
+    ObjectPropertyProvider(ReflectionBindings&, ObjectTargets&, ObjectOperations&, ValueOperations&,
                            EngineAllocator&, EngineLibraries&, ManagedValueBridge::Log log = {});
     ~ObjectPropertyProvider() override;
     ObjectPropertyProvider(const ObjectPropertyProvider&) = delete;
@@ -32,8 +32,8 @@ public:
 
     core::Result<core::Region> bind(const core::ResourceLocator&, const core::PropertyPath&) override;
 
-    std::optional<core::Result<core::ReadResult>> read_value(const core::ResourceLocator&,
-                                                             const core::PropertyPath&) override;
+    std::optional<core::Result<core::ReadResult>>
+    read_value(const core::ResourceLocator&, const core::PropertyPath&, std::string_view mod) override;
     core::Error validate(const core::Region&) override;
     core::Result<std::vector<std::uint8_t>> read(const core::Region&) override;
     core::Result<core::EncodedValue> prepare(const core::Region&, const core::Value&) override;
@@ -47,6 +47,10 @@ public:
     void frame();
 
     void begin_pass();
+
+    void arrive(void* object, const ObjectRecord&);
+    void pass_on();
+    void forget_gone();
 
 private:
     std::unique_ptr<Impl> impl_;
